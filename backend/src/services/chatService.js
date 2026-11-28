@@ -605,6 +605,16 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
 }
 
 async function generateGroundedResponse(openai, userMessage, dbResult) {
+  // Strip imageUrl from LLM context so it never emits raw Markdown image links in chat text
+  const sanitizedData = {
+    ...dbResult,
+    ...(Array.isArray(dbResult.products)
+      ? {
+          products: dbResult.products.map(({ imageUrl, ...rest }) => rest),
+        }
+      : {}),
+  };
+
   const completion = await openai.chat.completions.create({
     model: env.openaiModel,
     temperature: 0.3,
@@ -618,16 +628,17 @@ CRITICAL RULES:
 2. NEVER invent products, prices, stock counts, or policies not present in the data.
 3. If a product has stock 0, clearly state it is out of stock.
 4. All prices are in Indian Rupees (₹ / INR). Always format prices with ₹.
-5. Interactive product cards with images and Add-to-Cart buttons are rendered automatically below your message—keep your text reply brief (2-3 sentences max) and do NOT repeat full product lists.`,
+5. NEVER include URLs, image links, or Markdown image syntax (![...](...)) in your reply. Interactive product cards with images and Add-to-Cart buttons are rendered automatically below your message—keep your text reply brief (2-3 sentences max) and do NOT repeat full product lists.`,
       },
       {
         role: 'user',
-        content: `Customer question: "${userMessage}"\n\nVerified Database / Store Data:\n${JSON.stringify(dbResult)}`,
+        content: `Customer question: "${userMessage}"\n\nVerified Database / Store Data:\n${JSON.stringify(sanitizedData)}`,
       },
     ],
   });
 
-  return completion.choices?.[0]?.message?.content?.trim() || FALLBACK_MESSAGE;
+  const rawReply = completion.choices?.[0]?.message?.content?.trim() || FALLBACK_MESSAGE;
+  return rawReply.replace(/!\[[^\]]*\]\([^)]+\)/g, '').trim();
 }
 
 async function recordConversationTurn(user, userMessage, assistantReply) {
