@@ -32,7 +32,33 @@ function escapeRegex(value) {
 }
 
 function tokenizeKeywords(rawKeywords = [], fallbackText = '') {
-  const stopWords = new Set(['show', 'me', 'products', 'matching', 'find', 'search', 'for', 'a', 'an', 'the', 'with', 'under', 'below']);
+  const stopWords = new Set([
+    'show',
+    'me',
+    'products',
+    'product',
+    'matching',
+    'find',
+    'search',
+    'for',
+    'need',
+    'want',
+    'looking',
+    'buy',
+    'get',
+    'some',
+    'top',
+    'best',
+    'compare',
+    'a',
+    'an',
+    'the',
+    'with',
+    'under',
+    'below',
+    'in',
+    'of',
+  ]);
   const combined = [
     ...(Array.isArray(rawKeywords) ? rawKeywords : []),
     ...String(fallbackText || '').split(/[\s,]+/),
@@ -40,7 +66,8 @@ function tokenizeKeywords(rawKeywords = [], fallbackText = '') {
 
   const tokens = combined
     .map((w) => String(w).trim().toLowerCase().replace(/[^a-z0-9-]/g, ''))
-    .filter((w) => w.length >= 2 && !stopWords.has(w));
+    .filter((w) => w.length >= 2 && !stopWords.has(w))
+    .map((w) => (w.endsWith('s') && w.length > 4 ? w.slice(0, -1) : w));
 
   return [...new Set(tokens)].slice(0, 6);
 }
@@ -83,10 +110,10 @@ Return ONLY a JSON object with these fields:
 Rules:
 - "Add [product] to cart" / "Buy [product]" -> add_to_cart (extract productName & quantity, default 1)
 - ANY request containing "build", "bundle", "setup", "kit", "combo", or "gift ideas" with a budget -> build_bundle (extract keywords, category, maxPrice)
-- "Compare [A] vs [B]" / "Difference between [A] and [B]" -> compare_products (extract 2-3 names into compareTerms)
+- "Compare [A] vs [B]" / "Compare top [category]" / "Difference between [A] and [B]" -> compare_products (extract names into compareTerms, and category/keywords if comparing a category)
 - "Low stock items" / "What needs restocking?" -> low_stock (extract stockThreshold, default 15)
 - "Is [product] in stock?" -> product_availability
-- "Show me [category] under [price]" or "Show me products matching: [keywords]" -> product_search (extract individual keyword words into keywords, category, maxPrice, minPrice)
+- ANY product request like "need sneaker", "looking for watch", "headphones", "show me [category] under [price]", or "Show me products matching: [keywords]" -> product_search (extract individual keyword words into keywords, category, maxPrice, minPrice)
 - "Tell me about [product]" -> product_details
 - "What's the cheapest [category/product]?" -> cheapest_product
 - "What do you sell?" / "What categories?" -> categories
@@ -95,7 +122,7 @@ Rules:
 - Any question about the logged-in user's account, name, email, or role (e.g. "am I admin?", "who am I?", "my account info") -> account_info
 - "return policy" / "shipping policy" -> store_policy
 - "How do I place an order?" -> help
-- Only use "unclear" for gibberish or completely unrelated topics`,
+- Only use "unclear" for gibberish or completely unrelated topics (never for product names or shopping needs)`,
       },
       ...recentHistory,
       { role: 'user', content: message },
@@ -108,6 +135,15 @@ Rules:
   // Deterministic safeguard for bundle/setup prompts
   if (/\b(build|bundle|setup|kit|combo)\b/i.test(message) && parsed.intent === 'product_search') {
     parsed.intent = 'build_bundle';
+  }
+
+  // Fallback short shopping queries from "unclear" into "product_search"
+  if (parsed.intent === 'unclear') {
+    const tokens = tokenizeKeywords([], message);
+    if (tokens.length > 0) {
+      parsed.intent = 'product_search';
+      parsed.keywords = tokens;
+    }
   }
 
   return parsed;
@@ -140,7 +176,7 @@ Return ONLY JSON: { "selectedIds": ["id1", "id2"], "summary": "Short 1-2 sentenc
 
   const parsed = extractJsonObject(completion.choices?.[0]?.message?.content || '{}');
   const idSet = new Set(parsed.selectedIds || []);
-  let picked = candidates.filter((p) => idSet.has(String(p._id)));
+  const picked = candidates.filter((p) => idSet.has(String(p._id)));
 
   // Enforce budget cap & fallback greedy selection
   const budgeted = [];
@@ -225,7 +261,8 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
         filter.price = { $lte: Number(maxPrice) };
       }
       if (category) {
-        filter.category = new RegExp(escapeRegex(category.trim()), 'i');
+        const catRegex = new RegExp(escapeRegex(category.trim()), 'i');
+        filter.$or = [{ category: catRegex }, { name: catRegex }, { description: catRegex }];
       } else {
         const cleanTokens = tokenizeKeywords(keywords);
         if (cleanTokens.length > 0) {
@@ -264,27 +301,47 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
 
     case 'compare_products': {
       const terms = compareTerms.filter(Boolean).slice(0, 3);
-      if (terms.length < 2) {
-        return {
-          type: 'clarify',
-          message: 'Please name at least two products you want me to compare (e.g., "Compare NovaSound Pro vs StudioPod").',
-        };
+      let found = [];
+
+      if (terms.length >= 2) {
+        const results = await Promise.all(
+          terms.map((t) =>
+            Product.findOne({
+              $or: [
+                { name: new RegExp(escapeRegex(t), 'i') },
+                { category: new RegExp(escapeRegex(t), 'i') },
+                { description: new RegExp(escapeRegex(t), 'i') },
+              ],
+            })
+              .select(PRODUCT_FIELDS)
+              .lean()
+          )
+        );
+        const uniqueMap = new Map();
+        results.filter(Boolean).forEach((item) => uniqueMap.set(String(item._id), item));
+        found = [...uniqueMap.values()];
       }
 
-      const results = await Promise.all(
-        terms.map((t) =>
-          Product.findOne({
-            $or: [{ name: new RegExp(escapeRegex(t), 'i') }, { category: new RegExp(escapeRegex(t), 'i') }],
+      // Fallback: if comparing a category or single term like "Compare top headphones"
+      if (found.length < 2) {
+        const tokens = tokenizeKeywords([...terms, ...keywords], category || productName || userMessage);
+        if (tokens.length > 0) {
+          const regex = new RegExp(tokens.map(escapeRegex).join('|'), 'i');
+          found = await Product.find({
+            $or: [{ name: regex }, { category: regex }, { description: regex }],
           })
+            .sort({ price: -1 })
             .select(PRODUCT_FIELDS)
-            .lean()
-        )
-      );
-      const found = results.filter(Boolean);
+            .limit(2)
+            .lean();
+        }
+      }
+
       if (found.length < 2) {
         return {
-          type: 'direct',
-          message: `I could only find ${found.length} matching product(s) to compare. Try specifying exact product names from our catalog.`,
+          type: 'clarify',
+          message:
+            'Please name at least two products you want me to compare (e.g., "Compare SonicPulse vs ChronoFit").',
           products: found,
         };
       }
@@ -367,13 +424,14 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
 
     case 'product_search': {
       const filter = {};
-      const cleanTokens = tokenizeKeywords(keywords, productName);
+      const cleanTokens = tokenizeKeywords(keywords, `${category || ''} ${productName || ''}`);
 
-      if (category) {
-        filter.category = new RegExp(escapeRegex(category.trim()), 'i');
-      } else if (cleanTokens.length > 0) {
+      if (cleanTokens.length > 0) {
         const kwRegex = new RegExp(cleanTokens.map(escapeRegex).join('|'), 'i');
         filter.$or = [{ name: kwRegex }, { category: kwRegex }, { description: kwRegex }];
+      } else if (category) {
+        const regex = new RegExp(escapeRegex(category.trim()), 'i');
+        filter.$or = [{ category: regex }, { name: regex }, { description: regex }];
       } else if (productName) {
         const regex = new RegExp(escapeRegex(productName.trim()), 'i');
         filter.$or = [{ name: regex }, { category: regex }, { description: regex }];
@@ -407,7 +465,7 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
       const term = (category || productName || '').trim();
       if (term) {
         const regex = new RegExp(escapeRegex(term), 'i');
-        filter.$or = [{ category: regex }, { name: regex }];
+        filter.$or = [{ category: regex }, { name: regex }, { description: regex }];
       }
 
       const cheapest = await Product.find(filter)
