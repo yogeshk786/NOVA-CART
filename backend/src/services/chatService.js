@@ -31,6 +31,20 @@ function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function tokenizeKeywords(rawKeywords = [], fallbackText = '') {
+  const stopWords = new Set(['show', 'me', 'products', 'matching', 'find', 'search', 'for', 'a', 'an', 'the', 'with', 'under', 'below']);
+  const combined = [
+    ...(Array.isArray(rawKeywords) ? rawKeywords : []),
+    ...String(fallbackText || '').split(/[\s,]+/),
+  ];
+
+  const tokens = combined
+    .map((w) => String(w).trim().toLowerCase().replace(/[^a-z0-9-]/g, ''))
+    .filter((w) => w.length >= 2 && !stopWords.has(w));
+
+  return [...new Set(tokens)].slice(0, 6);
+}
+
 function extractJsonObject(raw) {
   const cleaned = String(raw || '')
     .trim()
@@ -68,11 +82,11 @@ Return ONLY a JSON object with these fields:
 }
 Rules:
 - "Add [product] to cart" / "Buy [product]" -> add_to_cart (extract productName & quantity, default 1)
-- "Build me a [setup/kit/bundle] under [budget]" / "Gift ideas under [price]" -> build_bundle (extract keywords, category, maxPrice)
+- ANY request containing "build", "bundle", "setup", "kit", "combo", or "gift ideas" with a budget -> build_bundle (extract keywords, category, maxPrice)
 - "Compare [A] vs [B]" / "Difference between [A] and [B]" -> compare_products (extract 2-3 names into compareTerms)
 - "Low stock items" / "What needs restocking?" -> low_stock (extract stockThreshold, default 15)
 - "Is [product] in stock?" -> product_availability
-- "Show me [category] under [price]" or "Show me products matching: [keywords]" -> product_search (extract keywords, category, maxPrice, minPrice)
+- "Show me [category] under [price]" or "Show me products matching: [keywords]" -> product_search (extract individual keyword words into keywords, category, maxPrice, minPrice)
 - "Tell me about [product]" -> product_details
 - "What's the cheapest [category/product]?" -> cheapest_product
 - "What do you sell?" / "What categories?" -> categories
@@ -89,7 +103,14 @@ Rules:
   });
 
   const raw = completion.choices?.[0]?.message?.content || '{}';
-  return extractJsonObject(raw);
+  const parsed = extractJsonObject(raw);
+
+  // Deterministic safeguard for bundle/setup prompts
+  if (/\b(build|bundle|setup|kit|combo)\b/i.test(message) && parsed.intent === 'product_search') {
+    parsed.intent = 'build_bundle';
+  }
+
+  return parsed;
 }
 
 async function selectSmartBundle(openai, userMessage, candidates, maxPrice) {
@@ -121,24 +142,28 @@ Return ONLY JSON: { "selectedIds": ["id1", "id2"], "summary": "Short 1-2 sentenc
   const idSet = new Set(parsed.selectedIds || []);
   let picked = candidates.filter((p) => idSet.has(String(p._id)));
 
-  // Fallback greedy selection if model returns empty
-  if (picked.length === 0) {
-    let running = 0;
-    for (const item of candidates) {
-      if (!maxPrice || running + item.price <= maxPrice) {
-        picked.push(item);
-        running += item.price;
-      }
-      if (picked.length >= 3) break;
+  // Enforce budget cap & fallback greedy selection
+  const budgeted = [];
+  let running = 0;
+  const pool = picked.length > 0 ? picked : candidates;
+  for (const item of pool) {
+    if (!maxPrice || running + item.price <= maxPrice) {
+      budgeted.push(item);
+      running += item.price;
     }
+    if (budgeted.length >= 4) break;
   }
 
-  const totalPrice = picked.reduce((sum, p) => sum + p.price, 0);
+  const finalItems = budgeted.length > 0 ? budgeted : candidates.slice(0, 2);
+  const totalPrice = Math.round(finalItems.reduce((sum, p) => sum + p.price, 0) * 100) / 100;
+
   return {
-    items: picked,
+    items: finalItems,
     totalPrice,
     budget: maxPrice || null,
-    summary: parsed.summary || `Here is a curated ${picked.length}-item bundle totaling ₹${totalPrice}.`,
+    summary:
+      parsed.summary ||
+      `Here is a curated ${finalItems.length}-item setup totaling ₹${totalPrice.toLocaleString('en-IN')}. Click below to add the entire bundle to your cart!`,
   };
 }
 
@@ -176,7 +201,7 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
       if (target.stock <= 0) {
         return {
           type: 'direct',
-          message: `Sorry, **${target.name}** is currently out of stock.`,
+          message: `Sorry, ${target.name} is currently out of stock.`,
           products: [target],
         };
       }
@@ -184,7 +209,7 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
       const safeQty = Math.min(Math.max(1, Number(quantity) || 1), target.stock);
       return {
         type: 'direct',
-        message: `Added **${safeQty} × ${target.name}** (₹${(target.price * safeQty).toLocaleString('en-IN')}) to your cart!`,
+        message: `Added ${safeQty} × ${target.name} (₹${(target.price * safeQty).toLocaleString('en-IN')}) to your cart!`,
         products: [target],
         action: {
           type: 'ADD_TO_CART',
@@ -201,9 +226,12 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
       }
       if (category) {
         filter.category = new RegExp(escapeRegex(category.trim()), 'i');
-      } else if (keywords.length > 0) {
-        const kwRegex = new RegExp(keywords.map(escapeRegex).join('|'), 'i');
-        filter.$or = [{ name: kwRegex }, { category: kwRegex }, { description: kwRegex }];
+      } else {
+        const cleanTokens = tokenizeKeywords(keywords);
+        if (cleanTokens.length > 0) {
+          const kwRegex = new RegExp(cleanTokens.map(escapeRegex).join('|'), 'i');
+          filter.$or = [{ name: kwRegex }, { category: kwRegex }, { description: kwRegex }];
+        }
       }
 
       let candidates = await Product.find(filter).sort({ price: 1 }).select(PRODUCT_FIELDS).limit(15).lean();
@@ -310,12 +338,9 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
       }
 
       if (matches.length > 1 && intent === 'product_availability') {
-        const list = matches
-          .map((p) => `• ${p.name} (₹${p.price.toFixed(2)}) — ${p.stock > 0 ? `${p.stock} in stock` : 'Out of stock'}`)
-          .join('\n');
         return {
           type: 'direct',
-          message: `I found multiple products matching your search:\n${list}`,
+          message: `I found ${matches.length} products matching "${term}". Check the cards below to add directly to your cart:`,
           products: matches,
         };
       }
@@ -330,10 +355,9 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
       }
 
       if (matches.length > 1 && intent === 'product_details') {
-        const list = matches.map((p) => `• ${p.name} (₹${p.price.toFixed(2)})`).join('\n');
         return {
           type: 'direct',
-          message: `I found multiple products matching your search:\n${list}\nClick a product card below or specify which one you'd like details for.`,
+          message: `I found ${matches.length} products matching "${term}". Select a product card below or ask about a specific one:`,
           products: matches,
         };
       }
@@ -343,10 +367,12 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
 
     case 'product_search': {
       const filter = {};
+      const cleanTokens = tokenizeKeywords(keywords, productName);
+
       if (category) {
         filter.category = new RegExp(escapeRegex(category.trim()), 'i');
-      } else if (keywords.length > 0) {
-        const kwRegex = new RegExp(keywords.filter(Boolean).map(escapeRegex).join('|'), 'i');
+      } else if (cleanTokens.length > 0) {
+        const kwRegex = new RegExp(cleanTokens.map(escapeRegex).join('|'), 'i');
         filter.$or = [{ name: kwRegex }, { category: kwRegex }, { description: kwRegex }];
       } else if (productName) {
         const regex = new RegExp(escapeRegex(productName.trim()), 'i');
@@ -362,14 +388,14 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
       const products = await Product.find(filter)
         .sort({ price: 1 })
         .select(PRODUCT_FIELDS)
-        .limit(12)
+        .limit(8)
         .lean();
 
       if (products.length === 0) {
-        const label = category || productName || keywords.join(', ') || 'matching products';
+        const label = category || productName || cleanTokens.join(', ') || 'matching products';
         return {
           type: 'direct',
-          message: `Sorry, we don't have ${label} in our catalog matching those criteria.`,
+          message: `Sorry, we couldn't find any products matching "${label}".`,
         };
       }
 
@@ -524,17 +550,17 @@ async function generateGroundedResponse(openai, userMessage, dbResult) {
   const completion = await openai.chat.completions.create({
     model: env.openaiModel,
     temperature: 0.3,
-    max_tokens: 350,
+    max_tokens: 220,
     messages: [
       {
         role: 'system',
-        content: `You are a helpful, persuasive e-commerce shopping assistant for NovaCart.
+        content: `You are a helpful e-commerce shopping assistant for NovaCart.
 CRITICAL RULES:
 1. Answer ONLY using the exact JSON data provided below.
 2. NEVER invent products, prices, stock counts, or policies not present in the data.
 3. If a product has stock 0, clearly state it is out of stock.
 4. All prices are in Indian Rupees (₹ / INR). Always format prices with ₹.
-5. Interactive product cards are shown automatically below your message—keep your text concise and highlight key differences or value.`,
+5. Interactive product cards with images and Add-to-Cart buttons are rendered automatically below your message—keep your text reply brief (2-3 sentences max) and do NOT repeat full product lists.`,
       },
       {
         role: 'user',
@@ -551,7 +577,7 @@ async function recordConversationTurn(user, userMessage, assistantReply) {
   try {
     const newEntries = [
       { role: 'user', content: String(userMessage || '').trim() || '(empty)', createdAt: new Date() },
-      { role: 'assistant', content: assistantReply, createdAt: new Date() },
+      { role: 'assistant', content: String(assistantReply || '').slice(0, 900), createdAt: new Date() },
     ];
     await ChatHistory.findOneAndUpdate(
       { user: user._id },

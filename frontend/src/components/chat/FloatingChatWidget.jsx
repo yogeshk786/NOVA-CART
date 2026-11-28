@@ -12,6 +12,16 @@ const INITIAL_MESSAGE = {
 };
 
 const FREE_SHIPPING_LIMIT = 500;
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '');
+const FALLBACK_IMG = 'https://placehold.co/300x200/1a1a1a/d4af37?text=NovaCart';
+
+function resolveProductImage(url) {
+  if (!url) return FALLBACK_IMG;
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
+    return url;
+  }
+  return `${API_BASE}${url.startsWith('/') ? '' : '/'}${url}`;
+}
 
 export default function FloatingChatWidget() {
   const { user, isAdmin } = useAuth();
@@ -105,7 +115,10 @@ export default function FloatingChatWidget() {
     try {
       const res = await apiClient.post('/chat', {
         message: trimmed,
-        history: nextMessages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+        history: nextMessages.slice(-8).map((m) => ({
+          role: m.role,
+          content: String(m.content || '').slice(0, 900),
+        })),
         cartItems: cartItems.map((i) => ({ name: i.name, quantity: i.quantity, price: i.price })),
       });
 
@@ -283,19 +296,21 @@ export default function FloatingChatWidget() {
                         }}
                       >
                         <div>
-                          {p.imageUrl && (
-                            <img
-                              src={p.imageUrl}
-                              alt={p.name}
-                              style={{
-                                width: '100%',
-                                height: '72px',
-                                objectFit: 'cover',
-                                borderRadius: '6px',
-                                marginBottom: '0.35rem',
-                              }}
-                            />
-                          )}
+                          <img
+                            src={resolveProductImage(p.imageUrl)}
+                            alt={p.name}
+                            onError={(e) => {
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = FALLBACK_IMG;
+                            }}
+                            style={{
+                              width: '100%',
+                              height: '72px',
+                              objectFit: 'cover',
+                              borderRadius: '6px',
+                              marginBottom: '0.35rem',
+                            }}
+                          />
                           <div style={{ fontWeight: 700, lineHeight: 1.25 }}>{p.name}</div>
                           <div style={{ color: '#d4af37', fontWeight: 700, margin: '0.2rem 0' }}>
                             ₹{Number(p.price).toLocaleString('en-IN')}
@@ -350,19 +365,21 @@ export default function FloatingChatWidget() {
                           }}
                         >
                           <div>
-                            {p.imageUrl && (
-                              <img
-                                src={p.imageUrl}
-                                alt={p.name}
-                                style={{
-                                  width: '100%',
-                                  height: '78px',
-                                  objectFit: 'cover',
-                                  borderRadius: '6px',
-                                  marginBottom: '0.35rem',
-                                }}
-                              />
-                            )}
+                            <img
+                              src={resolveProductImage(p.imageUrl)}
+                              alt={p.name}
+                              onError={(e) => {
+                                e.currentTarget.onerror = null;
+                                e.currentTarget.src = FALLBACK_IMG;
+                              }}
+                              style={{
+                                width: '100%',
+                                height: '78px',
+                                objectFit: 'cover',
+                                borderRadius: '6px',
+                                marginBottom: '0.35rem',
+                              }}
+                            />
                             <div
                               style={{
                                 fontWeight: 600,
