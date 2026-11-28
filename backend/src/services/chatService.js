@@ -29,6 +29,15 @@ function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function extractJsonObject(raw) {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '');
+  const match = cleaned.match(/\{[\s\S]*\}/);
+  return JSON.parse(match ? match[0] : cleaned || '{}');
+}
+
 async function classifyIntent(openai, message, history = []) {
   const recentHistory = history.slice(-4).map((m) => ({
     role: m.role === 'assistant' ? 'assistant' : 'user',
@@ -38,7 +47,6 @@ async function classifyIntent(openai, message, history = []) {
   const completion = await openai.chat.completions.create({
     model: env.openaiModel,
     temperature: 0,
-    response_format: { type: 'json_object' },
     messages: [
       {
         role: 'system',
@@ -68,7 +76,7 @@ Rules:
   });
 
   const raw = completion.choices?.[0]?.message?.content || '{}';
-  return JSON.parse(raw);
+  return extractJsonObject(raw);
 }
 
 async function queryDatabaseForIntent(parsed, user) {

@@ -34,7 +34,7 @@ A full-stack MERN (MongoDB, Express.js, React, Node.js) mini e-commerce applicat
 - **Frontend**: React 18, Vite, React Router v6, Axios, Lucide React
 - **Backend**: Node.js, Express.js, Mongoose, Zod, Multer, SheetJS (`xlsx`), Helmet, `express-rate-limit`
 - **Database**: MongoDB Atlas
-- **AI Service**: OpenAI (`gpt-4o-mini` by default)
+- **AI Service**: OpenRouter (OpenAI-compatible SDK, `openai/gpt-4o-mini` by default; also supports direct OpenAI)
 
 ---
 
@@ -50,8 +50,10 @@ Copy `backend/.env.example` to `backend/.env` and fill in your values:
 | `MONGODB_URI` | MongoDB Atlas connection string | `mongodb+srv://...` |
 | `JWT_SECRET` | Secret key for signing JWTs | `your_long_random_secret` |
 | `JWT_EXPIRES_IN` | Token expiration | `7d` |
-| `OPENAI_API_KEY` | OpenAI API key | `sk-...` |
-| `OPENAI_MODEL` | OpenAI chat model | `gpt-4o-mini` |
+| `OPENROUTER_API_KEY` | OpenRouter API key (recommended) | `sk-or-v1-...` |
+| `OPENROUTER_MODEL` | OpenRouter model ID | `openai/gpt-4o-mini` |
+| `OPENROUTER_BASE_URL` | OpenRouter API base URL | `https://openrouter.ai/api/v1` |
+| `OPENAI_API_KEY` | Optional direct OpenAI API key (if not using OpenRouter) | `sk-...` |
 | `CLIENT_URL` | Frontend origin for CORS | `http://localhost:5173` |
 | `ADMIN_EMAIL` | Seeded admin email | `admin@store.com` |
 | `ADMIN_PASSWORD` | Seeded admin password | `AdminPassword123!` |

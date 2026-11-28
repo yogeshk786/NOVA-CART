@@ -8,10 +8,20 @@ export function getOpenAIClient() {
     return null;
   }
   if (!client) {
-    client = new OpenAI({
+    const options = {
       apiKey: env.openaiApiKey,
       timeout: 15000,
-    });
+    };
+
+    if (env.aiBaseUrl) {
+      options.baseURL = env.aiBaseUrl;
+      options.defaultHeaders = {
+        'HTTP-Referer': env.clientUrl,
+        'X-Title': 'NovaCart AI Store Assistant',
+      };
+    }
+
+    client = new OpenAI(options);
   }
   return client;
 }

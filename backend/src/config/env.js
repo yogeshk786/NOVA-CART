@@ -8,8 +8,14 @@ const env = {
   mongoUri: process.env.MONGODB_URI || '',
   jwtSecret: process.env.JWT_SECRET || '',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
-  openaiApiKey: process.env.OPENAI_API_KEY || '',
-  openaiModel: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+  openaiApiKey: process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY || '',
+  aiBaseUrl:
+    process.env.OPENROUTER_BASE_URL ||
+    (process.env.OPENROUTER_API_KEY ? 'https://openrouter.ai/api/v1' : process.env.OPENAI_BASE_URL || ''),
+  openaiModel:
+    process.env.OPENROUTER_MODEL ||
+    process.env.OPENAI_MODEL ||
+    (process.env.OPENROUTER_API_KEY ? 'openai/gpt-4o-mini' : 'gpt-4o-mini'),
   clientUrl: process.env.CLIENT_URL || 'http://localhost:5173',
   adminEmail: process.env.ADMIN_EMAIL || 'admin@store.com',
   adminPassword: process.env.ADMIN_PASSWORD || 'AdminPassword123!',
