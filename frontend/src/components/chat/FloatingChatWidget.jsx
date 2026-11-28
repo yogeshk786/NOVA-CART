@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { MessageCircle, Send, X } from 'lucide-react';
+import { MessageCircle, Send, Trash2, X } from 'lucide-react';
 import apiClient from '../../api/axiosClient';
 import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
@@ -20,13 +20,45 @@ export default function FloatingChatWidget() {
   const bottomRef = useRef(null);
 
   useEffect(() => {
-    setMessages([INITIAL_MESSAGE]);
     setInput('');
+    if (!user?.id) {
+      setMessages([INITIAL_MESSAGE]);
+      return;
+    }
+
+    let active = true;
+    apiClient
+      .get('/chat/history')
+      .then((res) => {
+        if (!active) return;
+        const saved = res.data?.data?.messages || [];
+        setMessages(saved.length > 0 ? saved : [INITIAL_MESSAGE]);
+      })
+      .catch(() => {
+        if (active) setMessages([INITIAL_MESSAGE]);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [user?.id]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading, open]);
+
+  async function handleClearHistory() {
+    if (!user?.id) {
+      setMessages([INITIAL_MESSAGE]);
+      return;
+    }
+    try {
+      await apiClient.delete('/chat/history');
+      setMessages([INITIAL_MESSAGE]);
+    } catch {
+      // Keep existing UI state if delete fails
+    }
+  }
 
   async function handleSend(e) {
     e.preventDefault();
@@ -63,14 +95,25 @@ export default function FloatingChatWidget() {
         <div className="chat-window" role="dialog" aria-label="Store Assistant Chat">
           <div className="chat-header">
             <span>AI Store Assistant</span>
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer' }}
-              aria-label="Close chat"
-            >
-              <X size={18} />
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+              <button
+                type="button"
+                onClick={handleClearHistory}
+                title="Clear chat history"
+                style={{ background: 'transparent', border: 'none', color: '#b6ab93', cursor: 'pointer' }}
+                aria-label="Clear chat history"
+              >
+                <Trash2 size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                style={{ background: 'transparent', border: 'none', color: '#f3e5c0', cursor: 'pointer' }}
+                aria-label="Close chat"
+              >
+                <X size={18} />
+              </button>
+            </div>
           </div>
 
           <div className="chat-messages">
@@ -104,7 +147,8 @@ export default function FloatingChatWidget() {
         onClick={() => setOpen((prev) => !prev)}
         aria-label="Toggle AI Store Assistant"
       >
-        {open ? <X size={24} /> : <MessageCircle size={24} />}
+        {open ? <X size={18} /> : <MessageCircle size={18} color="#d4af37" />}
+        <span>AI Assistant</span>
       </button>
     </>
   );

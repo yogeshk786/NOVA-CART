@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import * as chatController from '../controllers/chatController.js';
-import { optionalAuth } from '../middleware/authMiddleware.js';
+import { optionalAuth, protect } from '../middleware/authMiddleware.js';
 import { chatLimiter } from '../middleware/rateLimiter.js';
 import { validateBody } from '../middleware/validateMiddleware.js';
 
@@ -32,6 +32,8 @@ const chatSchema = z.object({
     .default([]),
 });
 
+router.get('/history', protect, chatController.getHistory);
+router.delete('/history', protect, chatController.clearHistory);
 router.post('/', chatLimiter, optionalAuth, validateBody(chatSchema), chatController.sendMessage);
 
 export default router;

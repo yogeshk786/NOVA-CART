@@ -18,3 +18,27 @@ export async function sendMessage(req, res, next) {
     next(error);
   }
 }
+
+export async function getHistory(req, res, next) {
+  try {
+    const messages = await chatService.getUserChatHistory(req.user._id);
+    res.status(200).json({
+      success: true,
+      data: { messages },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function clearHistory(req, res, next) {
+  try {
+    await chatService.clearUserChatHistory(req.user._id);
+    res.status(200).json({
+      success: true,
+      message: 'Chat history cleared.',
+    });
+  } catch (error) {
+    next(error);
+  }
+}

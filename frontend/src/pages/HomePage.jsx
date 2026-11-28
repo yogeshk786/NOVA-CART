@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ShoppingCart } from 'lucide-react';
+import { Search, ShoppingCart } from 'lucide-react';
 import apiClient from '../api/axiosClient';
 import { useCart } from '../context/CartContext';
 import Alert from '../components/common/Alert';
@@ -47,18 +47,23 @@ export default function HomePage() {
 
   return (
     <div className="container">
-      <div style={{ marginBottom: '1.25rem' }}>
-        <h1 style={{ fontSize: '1.75rem', marginBottom: '0.25rem' }}>Explore Products</h1>
-        <p style={{ color: 'var(--muted)' }}>Browse our catalog or ask our AI Store Assistant in the corner.</p>
+      <div style={{ marginBottom: '1.35rem' }}>
+        <h1 style={{ fontSize: '2rem', marginBottom: '0.3rem', color: '#f8eed4' }}>Explore Products</h1>
+        <p style={{ color: 'var(--muted)', fontSize: '0.95rem' }}>
+          Browse our curated tech essentials or ask our AI Store Assistant in the corner for tailored recommendations.
+        </p>
       </div>
 
       <div className="filters-bar">
-        <input
-          className="input"
-          placeholder="Search products by name or keyword..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+        <div className="search-wrap">
+          <Search size={16} />
+          <input
+            className="input"
+            placeholder="Search products by name or keyword..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
         <select className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
           <option value="all">All Categories</option>
           {categories.map((cat) => (
@@ -75,17 +80,37 @@ export default function HomePage() {
         </select>
       </div>
 
+      <div className="category-pills">
+        <button
+          type="button"
+          className={`category-pill ${category === 'all' ? 'active' : ''}`}
+          onClick={() => setCategory('all')}
+        >
+          All
+        </button>
+        {categories.map((cat) => (
+          <button
+            key={cat}
+            type="button"
+            className={`category-pill ${category === cat ? 'active' : ''}`}
+            onClick={() => setCategory(cat)}
+          >
+            {cat}
+          </button>
+        ))}
+      </div>
+
       <Alert message={error} />
 
       {loading ? (
-        <p>Loading catalog...</p>
+        <p style={{ color: 'var(--muted)' }}>Loading curated catalog...</p>
       ) : products.length === 0 ? (
         <div className="card">
           <p style={{ color: 'var(--muted)' }}>No products match your search criteria.</p>
         </div>
       ) : (
         <div className="product-grid">
-          {products.map((product) => (
+          {products.map((product, index) => (
             <div key={product._id} className="product-card">
               <Link to={`/products/${product._id}`}>
                 <img src={product.imageUrl} alt={product.name} className="product-img" />
@@ -95,16 +120,16 @@ export default function HomePage() {
                 <Link to={`/products/${product._id}`} className="product-title">
                   {product.name}
                 </Link>
-                <div style={{ fontSize: '0.82rem', color: product.stock > 0 ? 'var(--success)' : 'var(--danger)' }}>
+                <div style={{ fontSize: '0.82rem', color: product.stock > 0 ? 'var(--muted)' : 'var(--danger)' }}>
                   {product.stock > 0 ? `${product.stock} in stock` : 'Out of stock'}
                 </div>
                 <div className="product-price">${product.price.toFixed(2)}</div>
                 <button
                   type="button"
-                  className="btn btn-primary btn-sm"
+                  className={`btn btn-sm ${index === 0 ? 'btn-primary' : 'btn-outline-gold'}`}
                   disabled={product.stock === 0}
                   onClick={() => addToCart(product, 1)}
-                  style={{ marginTop: '0.5rem' }}
+                  style={{ marginTop: '0.45rem', width: '100%' }}
                 >
                   <ShoppingCart size={15} />
                   {product.stock === 0 ? 'Out of Stock' : 'Add to Cart'}

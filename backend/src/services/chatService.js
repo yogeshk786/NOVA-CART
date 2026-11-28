@@ -1,5 +1,6 @@
 import Product from '../models/Product.js';
 import Order from '../models/Order.js';
+import ChatHistory from '../models/ChatHistory.js';
 import env from '../config/env.js';
 import { getOpenAIClient } from '../config/openai.js';
 import logger from '../utils/logger.js';
@@ -330,11 +331,46 @@ CRITICAL RULES:
   return completion.choices?.[0]?.message?.content?.trim() || FALLBACK_MESSAGE;
 }
 
+async function recordConversationTurn(user, userMessage, assistantReply) {
+  if (!user?._id) return;
+  try {
+    const newEntries = [
+      { role: 'user', content: String(userMessage || '').trim() || '(empty)', createdAt: new Date() },
+      { role: 'assistant', content: assistantReply, createdAt: new Date() },
+    ];
+    await ChatHistory.findOneAndUpdate(
+      { user: user._id },
+      {
+        $push: {
+          messages: {
+            $each: newEntries,
+            $slice: -60,
+          },
+        },
+      },
+      { upsert: true, new: true }
+    );
+  } catch (err) {
+    logger.warn('Failed to persist chat history', err);
+  }
+}
+
+export async function getUserChatHistory(userId) {
+  const doc = await ChatHistory.findOne({ user: userId }).lean();
+  return doc?.messages || [];
+}
+
+export async function clearUserChatHistory(userId) {
+  await ChatHistory.findOneAndUpdate({ user: userId }, { $set: { messages: [] } });
+}
+
 export async function handleChatMessage({ message, history = [], user = null, cartItems = [] }) {
   if (isMeaninglessInput(message)) {
+    const reply =
+      "Could you please clarify what you're looking for? You can ask me about product availability, prices, categories, store policies, or your order status.";
+    await recordConversationTurn(user, message, reply);
     return {
-      reply:
-        "Could you please clarify what you're looking for? You can ask me about product availability, prices, categories, store policies, or your order status.",
+      reply,
       intent: 'unclear',
     };
   }
@@ -342,6 +378,7 @@ export async function handleChatMessage({ message, history = [], user = null, ca
   const openai = getOpenAIClient();
   if (!openai) {
     logger.warn('OPENAI_API_KEY is not configured; returning fallback response.');
+    await recordConversationTurn(user, message, FALLBACK_MESSAGE);
     return { reply: FALLBACK_MESSAGE, intent: 'fallback', fallback: true };
   }
 
@@ -350,6 +387,7 @@ export async function handleChatMessage({ message, history = [], user = null, ca
     const dbOutcome = await queryDatabaseForIntent(parsedIntent, user, cartItems);
 
     if (dbOutcome.type === 'direct' || dbOutcome.type === 'clarify') {
+      await recordConversationTurn(user, message, dbOutcome.message);
       return {
         reply: dbOutcome.message,
         intent: parsedIntent.intent,
@@ -357,12 +395,14 @@ export async function handleChatMessage({ message, history = [], user = null, ca
     }
 
     const reply = await generateGroundedResponse(openai, message.trim(), dbOutcome.data);
+    await recordConversationTurn(user, message, reply);
     return {
       reply,
       intent: parsedIntent.intent,
     };
   } catch (error) {
     logger.error('OpenAI chat service error', error);
+    await recordConversationTurn(user, message, FALLBACK_MESSAGE);
     return {
       reply: FALLBACK_MESSAGE,
       intent: 'fallback',
