@@ -1,0 +1,71 @@
+import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { ShoppingCart, Store, ShieldCheck, LogOut, Package } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+import { useCart } from '../../context/CartContext';
+
+export default function Navbar() {
+  const { user, isAdmin, logout } = useAuth();
+  const { totalItems } = useCart();
+  const navigate = useNavigate();
+
+  function handleLogout() {
+    logout();
+    navigate('/');
+  }
+
+  return (
+    <header className="navbar">
+      <div className="navbar-inner">
+        <Link to="/" className="brand">
+          <Store size={22} />
+          <span>NovaCart</span>
+        </Link>
+
+        <nav className="nav-links">
+          <NavLink to="/" className="nav-link">
+            Catalog
+          </NavLink>
+
+          <NavLink to="/cart" className="nav-link">
+            <ShoppingCart size={18} />
+            <span>Cart</span>
+            {totalItems > 0 && <span className="badge-count">{totalItems}</span>}
+          </NavLink>
+
+          {user && (
+            <NavLink to="/orders" className="nav-link">
+              <Package size={18} />
+              <span>My Orders</span>
+            </NavLink>
+          )}
+
+          {isAdmin && (
+            <NavLink to="/admin" className="nav-link">
+              <ShieldCheck size={18} />
+              <span>Admin</span>
+            </NavLink>
+          )}
+
+          {user ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+              <span style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>Hi, {user.name}</span>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={handleLogout}>
+                <LogOut size={15} />
+                Logout
+              </button>
+            </div>
+          ) : (
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <Link to="/login" className="btn btn-secondary btn-sm">
+                Login
+              </Link>
+              <Link to="/register" className="btn btn-primary btn-sm">
+                Register
+              </Link>
+            </div>
+          )}
+        </nav>
+      </div>
+    </header>
+  );
+}
