@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { MessageCircle, Send, X } from 'lucide-react';
 import apiClient from '../../api/axiosClient';
+import { useCart } from '../../context/CartContext';
 
 export default function FloatingChatWidget() {
+  const { items: cartItems } = useCart();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -34,6 +36,7 @@ export default function FloatingChatWidget() {
       const res = await apiClient.post('/chat', {
         message: trimmed,
         history: nextMessages.slice(-8),
+        cartItems: cartItems.map((i) => ({ name: i.name, quantity: i.quantity, price: i.price })),
       });
       const reply = res.data?.data?.reply || 'Sorry, I could not generate a response.';
       setMessages((prev) => [...prev, { role: 'assistant', content: reply }]);

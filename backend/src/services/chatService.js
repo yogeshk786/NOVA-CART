@@ -53,11 +53,12 @@ async function classifyIntent(openai, message, history = []) {
         content: `You are an intent classifier for an e-commerce store assistant.
 Return ONLY a JSON object with these fields:
 {
-  "intent": "product_availability" | "product_search" | "product_details" | "cheapest_product" | "categories" | "order_status" | "store_policy" | "help" | "unclear",
+  "intent": "product_availability" | "product_search" | "product_details" | "cheapest_product" | "categories" | "order_status" | "cart_info" | "store_policy" | "help" | "unclear",
   "productName": string | null,
   "category": string | null,
   "maxPrice": number | null,
-  "minPrice": number | null
+  "minPrice": number | null,
+  "storeWideOrders": boolean
 }
 Rules:
 - "Is [product] in stock?" -> product_availability
@@ -65,10 +66,11 @@ Rules:
 - "Tell me about [product]" -> product_details
 - "What's the cheapest [category/product]?" -> cheapest_product
 - "What do you sell?" / "What categories?" -> categories
-- "Where is my order?" / "order status" -> order_status
+- Any question about orders, order status, order count, or delivered/shipped/processing orders (e.g., "Where is my order?", "how many orders delivered", "how many orders from store") -> order_status (set storeWideOrders=true if asking about store-wide/all orders rather than "my" orders)
+- Any question about items/orders in the shopping cart (e.g., "how many items in my cart", "what is in my cart") -> cart_info
 - "return policy" / "shipping policy" -> store_policy
 - "How do I place an order?" -> help
-- Gibberish or unrelated -> unclear`,
+- Only use "unclear" for gibberish or completely unrelated topics`,
       },
       ...recentHistory,
       { role: 'user', content: message },
@@ -79,8 +81,8 @@ Rules:
   return extractJsonObject(raw);
 }
 
-async function queryDatabaseForIntent(parsed, user) {
-  const { intent, productName, category, maxPrice, minPrice } = parsed;
+async function queryDatabaseForIntent(parsed, user, cartItems = []) {
+  const { intent, productName, category, maxPrice, minPrice, storeWideOrders } = parsed;
 
   switch (intent) {
     case 'product_availability':
@@ -198,6 +200,20 @@ async function queryDatabaseForIntent(parsed, user) {
       return { type: 'ai_format', data: { intent, categories: categories.sort() } };
     }
 
+    case 'cart_info': {
+      if (!Array.isArray(cartItems) || cartItems.length === 0) {
+        return {
+          type: 'direct',
+          message: 'Your shopping cart is currently empty. Browse the catalog to add items!',
+        };
+      }
+      const totalItems = cartItems.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+      return {
+        type: 'ai_format',
+        data: { intent, totalItems, cartItems },
+      };
+    }
+
     case 'order_status': {
       if (!user) {
         return {
@@ -205,10 +221,31 @@ async function queryDatabaseForIntent(parsed, user) {
           message: 'Please log in to view your orders.',
         };
       }
+
+      if (storeWideOrders && user.role === 'admin') {
+        const [totalOrders, deliveredCount, shippedCount, processingCount] = await Promise.all([
+          Order.countDocuments(),
+          Order.countDocuments({ orderStatus: 'delivered' }),
+          Order.countDocuments({ orderStatus: 'shipped' }),
+          Order.countDocuments({ orderStatus: 'processing' }),
+        ]);
+        return {
+          type: 'ai_format',
+          data: {
+            intent,
+            scope: 'store_wide',
+            totalOrders,
+            deliveredCount,
+            shippedCount,
+            processingCount,
+          },
+        };
+      }
+
       const orders = await Order.find({ customer: user._id })
         .sort({ createdAt: -1 })
         .select('items totalAmount paymentStatus orderStatus createdAt')
-        .limit(5)
+        .limit(10)
         .lean();
 
       if (orders.length === 0) {
@@ -218,7 +255,11 @@ async function queryDatabaseForIntent(parsed, user) {
         };
       }
 
-      return { type: 'ai_format', data: { intent, orders } };
+      const deliveredCount = orders.filter((o) => o.orderStatus === 'delivered').length;
+      return {
+        type: 'ai_format',
+        data: { intent, scope: 'customer', totalOrders: orders.length, deliveredCount, orders },
+      };
     }
 
     case 'store_policy':
@@ -261,7 +302,7 @@ CRITICAL RULES:
   return completion.choices?.[0]?.message?.content?.trim() || FALLBACK_MESSAGE;
 }
 
-export async function handleChatMessage({ message, history = [], user = null }) {
+export async function handleChatMessage({ message, history = [], user = null, cartItems = [] }) {
   if (isMeaninglessInput(message)) {
     return {
       reply:
@@ -278,7 +319,7 @@ export async function handleChatMessage({ message, history = [], user = null }) 
 
   try {
     const parsedIntent = await classifyIntent(openai, message.trim(), history);
-    const dbOutcome = await queryDatabaseForIntent(parsedIntent, user);
+    const dbOutcome = await queryDatabaseForIntent(parsedIntent, user, cartItems);
 
     if (dbOutcome.type === 'direct' || dbOutcome.type === 'clarify') {
       return {

@@ -19,6 +19,17 @@ const chatSchema = z.object({
     .max(20)
     .optional()
     .default([]),
+  cartItems: z
+    .array(
+      z.object({
+        name: z.string().max(200),
+        quantity: z.coerce.number().int().min(1),
+        price: z.coerce.number().min(0),
+      })
+    )
+    .max(50)
+    .optional()
+    .default([]),
 });
 
 router.post('/', chatLimiter, optionalAuth, validateBody(chatSchema), chatController.sendMessage);
