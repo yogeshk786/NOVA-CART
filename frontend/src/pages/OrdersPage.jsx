@@ -50,7 +50,7 @@ export default function OrdersPage() {
                   <span>
                     {item.name} × {item.quantity}
                   </span>
-                  <span>${(item.price * item.quantity).toFixed(2)}</span>
+                  <span>₹{(item.price * item.quantity).toFixed(2)}</span>
                 </div>
               ))}
 
@@ -58,7 +58,7 @@ export default function OrdersPage() {
                 <span style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
                   Ship to: {order.shippingAddress.street}, {order.shippingAddress.city}
                 </span>
-                <strong>Total: ${order.totalAmount.toFixed(2)}</strong>
+                <strong>Total: ₹{order.totalAmount.toFixed(2)}</strong>
               </div>
             </div>
           ))}

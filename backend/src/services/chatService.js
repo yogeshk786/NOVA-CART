@@ -9,7 +9,7 @@ const STORE_POLICIES = {
   returnPolicy:
     'We offer a 30-day return policy on unused items in original packaging. Refunds are processed within 5-7 business days.',
   shippingPolicy:
-    'Standard shipping takes 3-5 business days. Free shipping is available on orders over $50.',
+    'Standard shipping takes 3-5 business days. Free shipping is available on orders over ₹500.',
   orderHelp:
     'To place an order: 1) Browse our catalog and add items to your cart, 2) Open your cart and click Checkout, 3) Enter your shipping address and complete payment.',
 };
@@ -108,7 +108,7 @@ async function queryDatabaseForIntent(parsed, user, cartItems = []) {
 
       if (matches.length > 1 && intent === 'product_availability') {
         const list = matches
-          .map((p) => `• ${p.name} ($${p.price.toFixed(2)}) — ${p.stock > 0 ? `${p.stock} in stock` : 'Out of stock'}`)
+          .map((p) => `• ${p.name} (₹${p.price.toFixed(2)}) — ${p.stock > 0 ? `${p.stock} in stock` : 'Out of stock'}`)
           .join('\n');
         return {
           type: 'direct',
@@ -127,7 +127,7 @@ async function queryDatabaseForIntent(parsed, user, cartItems = []) {
       }
 
       if (matches.length > 1 && intent === 'product_details') {
-        const list = matches.map((p) => `• ${p.name} ($${p.price.toFixed(2)})`).join('\n');
+        const list = matches.map((p) => `• ${p.name} (₹${p.price.toFixed(2)})`).join('\n');
         return {
           type: 'direct',
           message: `I found multiple products matching your search:\n${list}\nPlease specify which one you'd like details for.`,
@@ -319,7 +319,8 @@ CRITICAL RULES:
 1. Answer ONLY using the exact JSON data provided below.
 2. NEVER invent products, prices, stock counts, or policies not present in the data.
 3. If a product has stock 0, clearly state it is out of stock.
-4. Keep responses concise, friendly, and formatted clearly.`,
+4. All prices are in Indian Rupees (₹ / INR). Always format prices with ₹.
+5. Keep responses concise, friendly, and formatted clearly.`,
       },
       {
         role: 'user',

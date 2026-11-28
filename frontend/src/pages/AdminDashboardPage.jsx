@@ -126,7 +126,7 @@ export default function AdminDashboardPage() {
                   {products.map((product) => (
                     <tr key={product._id}>
                       <td>{product.name}</td>
-                      <td>${product.price.toFixed(2)}</td>
+                      <td>₹{product.price.toFixed(2)}</td>
                       <td>{product.category}</td>
                       <td>
                         <span className={`status-pill ${product.stock > 0 ? 'pill-green' : 'pill-red'}`}>

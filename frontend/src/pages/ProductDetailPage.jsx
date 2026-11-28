@@ -57,7 +57,7 @@ export default function ProductDetailPage() {
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
           <span className="product-category">{product.category}</span>
           <h1>{product.name}</h1>
-          <div style={{ fontSize: '1.5rem', fontWeight: 700 }}>${product.price.toFixed(2)}</div>
+          <div style={{ fontSize: '1.5rem', fontWeight: 700 }}>₹{product.price.toFixed(2)}</div>
           <p style={{ color: 'var(--muted)' }}>{product.description}</p>
           <div style={{ fontWeight: 600, color: product.stock > 0 ? 'var(--success)' : 'var(--danger)' }}>
             {product.stock > 0 ? `${product.stock} units available` : 'Currently out of stock'}

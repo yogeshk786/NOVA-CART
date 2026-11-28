@@ -52,7 +52,7 @@ export default function CartPage() {
                     </Link>
                   </div>
                 </td>
-                <td>${item.price.toFixed(2)}</td>
+                <td>₹{item.price.toFixed(2)}</td>
                 <td>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
                     <button
@@ -74,7 +74,7 @@ export default function CartPage() {
                   </div>
                 </td>
                 <td>
-                  <strong>${(item.price * item.quantity).toFixed(2)}</strong>
+                  <strong>₹{(item.price * item.quantity).toFixed(2)}</strong>
                 </td>
                 <td>
                   <button
@@ -94,7 +94,7 @@ export default function CartPage() {
       <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
           <div style={{ color: 'var(--muted)', fontSize: '0.9rem' }}>Running Total</div>
-          <div style={{ fontSize: '1.5rem', fontWeight: 700 }}>${subtotal.toFixed(2)}</div>
+          <div style={{ fontSize: '1.5rem', fontWeight: 700 }}>₹{subtotal.toFixed(2)}</div>
         </div>
         <button type="button" className="btn btn-primary" onClick={() => navigate('/checkout')}>
           Proceed to Checkout

@@ -123,7 +123,7 @@ export default function HomePage() {
                 <div style={{ fontSize: '0.82rem', color: product.stock > 0 ? 'var(--muted)' : 'var(--danger)' }}>
                   {product.stock > 0 ? `${product.stock} in stock` : 'Out of stock'}
                 </div>
-                <div className="product-price">${product.price.toFixed(2)}</div>
+                <div className="product-price">₹{product.price.toFixed(2)}</div>
                 <button
                   type="button"
                   className={`btn btn-sm ${index === 0 ? 'btn-primary' : 'btn-outline-gold'}`}

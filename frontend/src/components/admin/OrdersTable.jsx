@@ -37,7 +37,7 @@ export default function OrdersTable({ orders, onStatusChange }) {
                 ))}
               </td>
               <td>
-                <strong>${order.totalAmount.toFixed(2)}</strong>
+                <strong>₹{order.totalAmount.toFixed(2)}</strong>
               </td>
               <td>
                 <span className={`status-pill ${order.paymentStatus === 'paid' ? 'pill-green' : 'pill-red'}`}>

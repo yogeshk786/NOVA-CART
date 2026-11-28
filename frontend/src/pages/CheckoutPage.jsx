@@ -30,7 +30,7 @@ export default function CheckoutPage() {
           <h2 style={{ marginBottom: '0.5rem' }}>Order #{confirmedOrder._id.slice(-8)}</h2>
           <p style={{ color: 'var(--muted)', marginBottom: '1rem' }}>
             Payment Status: <strong>{confirmedOrder.paymentStatus}</strong> · Total:{' '}
-            <strong>${confirmedOrder.totalAmount.toFixed(2)}</strong>
+            <strong>₹{confirmedOrder.totalAmount.toFixed(2)}</strong>
           </p>
           <div style={{ display: 'flex', gap: '0.75rem' }}>
             <Link to="/orders" className="btn btn-primary">
@@ -174,7 +174,7 @@ export default function CheckoutPage() {
           </div>
 
           <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
-            {submitting ? 'Processing Payment...' : `Pay $${subtotal.toFixed(2)} & Place Order`}
+            {submitting ? 'Processing Payment...' : `Pay ₹${subtotal.toFixed(2)} & Place Order`}
           </button>
         </form>
 
@@ -193,12 +193,12 @@ export default function CheckoutPage() {
               <span>
                 {item.name} × {item.quantity}
               </span>
-              <strong>${(item.price * item.quantity).toFixed(2)}</strong>
+              <strong>₹{(item.price * item.quantity).toFixed(2)}</strong>
             </div>
           ))}
           <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '1rem', fontSize: '1.15rem' }}>
             <strong>Total</strong>
-            <strong>${subtotal.toFixed(2)}</strong>
+            <strong>₹{subtotal.toFixed(2)}</strong>
           </div>
         </div>
       </div>
