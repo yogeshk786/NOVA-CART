@@ -58,6 +58,14 @@ function tokenizeKeywords(rawKeywords = [], fallbackText = '') {
     'below',
     'in',
     'of',
+    'one',
+    'first',
+    'second',
+    'third',
+    'both',
+    'those',
+    'that',
+    'it',
   ]);
   const combined = [
     ...(Array.isArray(rawKeywords) ? rawKeywords : []),
@@ -81,11 +89,47 @@ function extractJsonObject(raw) {
   return JSON.parse(match ? match[0] : cleaned || '{}');
 }
 
+function cleanReplyText(text) {
+  return String(text || '')
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function extractLastShownProducts(history = []) {
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const entry = history[i];
+    if (entry?.role === 'assistant' && Array.isArray(entry.products) && entry.products.length > 0) {
+      return entry.products;
+    }
+  }
+  return [];
+}
+
+function resolveOrdinalIndexes(message, count) {
+  const lower = String(message || '').toLowerCase();
+  if (/\b(both|all of them|these two|those two)\b/.test(lower)) {
+    return Array.from({ length: Math.min(count, 4) }, (_, idx) => idx);
+  }
+  const indexes = [];
+  if (/\b(first|1st|#1)\b/.test(lower) && count >= 1) indexes.push(0);
+  if (/\b(second|2nd|#2)\b/.test(lower) && count >= 2) indexes.push(1);
+  if (/\b(third|3rd|#3)\b/.test(lower) && count >= 3) indexes.push(2);
+  if (/\b(fourth|4th|#4|last)\b/.test(lower) && count >= 1) indexes.push(count - 1);
+  return [...new Set(indexes)];
+}
+
 async function classifyIntent(openai, message, history = []) {
-  const recentHistory = history.slice(-4).map((m) => ({
-    role: m.role === 'assistant' ? 'assistant' : 'user',
-    content: String(m.content || '').slice(0, 300),
-  }));
+  const recentHistory = history.slice(-6).map((m) => {
+    const shownNames =
+      Array.isArray(m.products) && m.products.length > 0
+        ? ` [Shown products: ${m.products.map((p, idx) => `#${idx + 1} ${p.name}`).join(', ')}]`
+        : '';
+    return {
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: `${String(m.content || '').slice(0, 300)}${shownNames}`,
+    };
+  });
 
   const completion = await openai.chat.completions.create({
     model: env.openaiModel,
@@ -96,7 +140,7 @@ async function classifyIntent(openai, message, history = []) {
         content: `You are an intent classifier for an e-commerce store assistant.
 Return ONLY a JSON object with these fields:
 {
-  "intent": "product_availability" | "product_search" | "product_details" | "cheapest_product" | "categories" | "add_to_cart" | "build_bundle" | "compare_products" | "low_stock" | "order_status" | "cart_info" | "account_info" | "store_policy" | "help" | "unclear",
+  "intent": "product_availability" | "product_search" | "product_details" | "cheapest_product" | "categories" | "add_to_cart" | "remove_from_cart" | "update_cart_quantity" | "clear_cart" | "build_bundle" | "compare_products" | "low_stock" | "order_status" | "cancel_order" | "cart_info" | "account_info" | "store_policy" | "help" | "unclear",
   "productName": string | null,
   "compareTerms": string[],
   "keywords": string[],
@@ -105,24 +149,30 @@ Return ONLY a JSON object with these fields:
   "minPrice": number | null,
   "quantity": number,
   "stockThreshold": number,
-  "storeWideOrders": boolean
+  "storeWideOrders": boolean,
+  "usesPreviousContext": boolean
 }
 Rules:
-- "Add [product] to cart" / "Buy [product]" -> add_to_cart (extract productName & quantity, default 1)
+- If the user refers to previously shown items ("the first one", "second one", "add both", "compare those two", "tell me more about it"), set "usesPreviousContext": true and resolve the productName/compareTerms from the recent conversation history.
+- "Add [product] to cart" / "Buy [product]" / "Add the second one" -> add_to_cart (extract productName & quantity, default 1)
+- "Remove [product] from cart" / "Delete [product]" -> remove_from_cart (extract productName)
+- "Change [product] quantity to [N]" / "Make it [N] [product]" -> update_cart_quantity (extract productName & quantity)
+- "Clear my cart" / "Empty cart" -> clear_cart
 - ANY request containing "build", "bundle", "setup", "kit", "combo", or "gift ideas" with a budget -> build_bundle (extract keywords, category, maxPrice)
-- "Compare [A] vs [B]" / "Compare top [category]" / "Difference between [A] and [B]" -> compare_products (extract names into compareTerms, and category/keywords if comparing a category)
+- "Compare [A] vs [B]" / "Compare top [category]" / "Compare those two" -> compare_products (extract names into compareTerms)
 - "Low stock items" / "What needs restocking?" -> low_stock (extract stockThreshold, default 15)
 - "Is [product] in stock?" -> product_availability
-- ANY product request like "need sneaker", "looking for watch", "headphones", "show me [category] under [price]", or "Show me products matching: [keywords]" -> product_search (extract individual keyword words into keywords, category, maxPrice, minPrice)
-- "Tell me about [product]" -> product_details
+- ANY product request like "need sneaker", "looking for watch", "headphones", "show me [category] under [price]" -> product_search
+- "Tell me about [product]" / "More details on the first one" -> product_details
 - "What's the cheapest [category/product]?" -> cheapest_product
 - "What do you sell?" / "What categories?" -> categories
-- Any question about orders, order status, order details, order count, or delivered/shipped/processing orders -> order_status (set storeWideOrders=true if asking about store-wide/all orders or general order details)
-- Any question about items/orders in the shopping cart -> cart_info
-- Any question about the logged-in user's account, name, email, or role (e.g. "am I admin?", "who am I?", "my account info") -> account_info
+- "Cancel my order" / "Cancel last order" -> cancel_order
+- Any question about orders, order status, order count, or delivered/shipped/processing orders -> order_status
+- Any question about items in the shopping cart -> cart_info
+- Any question about the logged-in user's account, name, email, or role -> account_info
 - "return policy" / "shipping policy" -> store_policy
 - "How do I place an order?" -> help
-- Only use "unclear" for gibberish or completely unrelated topics (never for product names or shopping needs)`,
+- Only use "unclear" for gibberish or completely unrelated topics`,
       },
       ...recentHistory,
       { role: 'user', content: message },
@@ -132,12 +182,10 @@ Rules:
   const raw = completion.choices?.[0]?.message?.content || '{}';
   const parsed = extractJsonObject(raw);
 
-  // Deterministic safeguard for bundle/setup prompts
   if (/\b(build|bundle|setup|kit|combo)\b/i.test(message) && parsed.intent === 'product_search') {
     parsed.intent = 'build_bundle';
   }
 
-  // Fallback short shopping queries from "unclear" into "product_search"
   if (parsed.intent === 'unclear') {
     const tokens = tokenizeKeywords([], message);
     if (tokens.length > 0) {
@@ -178,7 +226,6 @@ Return ONLY JSON: { "selectedIds": ["id1", "id2"], "summary": "Short 1-2 sentenc
   const idSet = new Set(parsed.selectedIds || []);
   const picked = candidates.filter((p) => idSet.has(String(p._id)));
 
-  // Enforce budget cap & fallback greedy selection
   const budgeted = [];
   let running = 0;
   const pool = picked.length > 0 ? picked : candidates;
@@ -203,7 +250,7 @@ Return ONLY JSON: { "selectedIds": ["id1", "id2"], "summary": "Short 1-2 sentenc
   };
 }
 
-async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartItems = []) {
+async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartItems = [], history = []) {
   const {
     intent,
     productName,
@@ -217,8 +264,40 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
     storeWideOrders,
   } = parsed;
 
+  const previousProducts = extractLastShownProducts(history);
+  const ordinalIndexes = resolveOrdinalIndexes(userMessage, previousProducts.length);
+
   switch (intent) {
     case 'add_to_cart': {
+      // Handle ordinal follow-ups like "add the second one" or "add both"
+      if (ordinalIndexes.length > 0 && previousProducts.length > 0) {
+        const chosen = ordinalIndexes.map((idx) => previousProducts[idx]).filter(Boolean);
+        const freshDocs = await Product.find({ _id: { $in: chosen.map((p) => p._id) } })
+          .select(PRODUCT_FIELDS)
+          .lean();
+        const inStock = freshDocs.filter((p) => p.stock > 0);
+        if (inStock.length === 0) {
+          return { type: 'direct', message: 'Sorry, the selected item(s) are currently out of stock.' };
+        }
+        if (inStock.length === 1) {
+          const target = inStock[0];
+          const safeQty = Math.min(Math.max(1, Number(quantity) || 1), target.stock);
+          return {
+            type: 'direct',
+            message: `Added ${safeQty} × ${target.name} (₹${(target.price * safeQty).toLocaleString('en-IN')}) to your cart!`,
+            products: [target],
+            action: { type: 'ADD_TO_CART', product: target, quantity: safeQty },
+          };
+        }
+        const total = inStock.reduce((s, p) => s + p.price, 0);
+        return {
+          type: 'direct',
+          message: `Added ${inStock.map((p) => p.name).join(' and ')} (₹${total.toLocaleString('en-IN')} total) to your cart!`,
+          products: inStock,
+          action: { type: 'ADD_BUNDLE', products: inStock },
+        };
+      }
+
       const term = (productName || category || '').trim();
       if (!term) {
         return { type: 'clarify', message: 'Which product would you like me to add to your cart?' };
@@ -252,6 +331,60 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
           product: target,
           quantity: safeQty,
         },
+      };
+    }
+
+    case 'remove_from_cart': {
+      const term = (productName || category || '').trim();
+      if (!term) {
+        return { type: 'clarify', message: 'Which item would you like me to remove from your cart?' };
+      }
+      const regex = new RegExp(escapeRegex(term), 'i');
+      const inCart = (Array.isArray(cartItems) ? cartItems : []).find((item) => regex.test(item.name || ''));
+      if (!inCart) {
+        return { type: 'direct', message: `I couldn't find "${term}" in your current shopping cart.` };
+      }
+      return {
+        type: 'direct',
+        message: `Removed ${inCart.name} from your cart.`,
+        action: {
+          type: 'REMOVE_FROM_CART',
+          productId: inCart._id || inCart.productId,
+          productName: inCart.name,
+        },
+      };
+    }
+
+    case 'update_cart_quantity': {
+      const term = (productName || category || '').trim();
+      const targetQty = Math.max(0, Number(quantity) || 1);
+      const regex = term ? new RegExp(escapeRegex(term), 'i') : null;
+      const inCart = (Array.isArray(cartItems) ? cartItems : []).find((item) =>
+        regex ? regex.test(item.name || '') : true
+      );
+      if (!inCart) {
+        return { type: 'direct', message: 'Your cart does not have a matching item to update.' };
+      }
+      return {
+        type: 'direct',
+        message:
+          targetQty === 0
+            ? `Removed ${inCart.name} from your cart.`
+            : `Updated ${inCart.name} quantity to ${targetQty}.`,
+        action: {
+          type: targetQty === 0 ? 'REMOVE_FROM_CART' : 'UPDATE_CART_QUANTITY',
+          productId: inCart._id || inCart.productId,
+          productName: inCart.name,
+          quantity: targetQty,
+        },
+      };
+    }
+
+    case 'clear_cart': {
+      return {
+        type: 'direct',
+        message: 'Your shopping cart has been cleared.',
+        action: { type: 'CLEAR_CART' },
       };
     }
 
@@ -300,10 +433,15 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
     }
 
     case 'compare_products': {
-      const terms = compareTerms.filter(Boolean).slice(0, 3);
       let found = [];
 
-      if (terms.length >= 2) {
+      if (ordinalIndexes.length >= 2 && previousProducts.length >= 2) {
+        const chosenIds = ordinalIndexes.slice(0, 3).map((idx) => previousProducts[idx]?._id).filter(Boolean);
+        found = await Product.find({ _id: { $in: chosenIds } }).select(PRODUCT_FIELDS).lean();
+      }
+
+      const terms = compareTerms.filter(Boolean).slice(0, 3);
+      if (found.length < 2 && terms.length >= 2) {
         const results = await Promise.all(
           terms.map((t) =>
             Product.findOne({
@@ -322,7 +460,6 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
         found = [...uniqueMap.values()];
       }
 
-      // Fallback: if comparing a category or single term like "Compare top headphones"
       if (found.length < 2) {
         const tokens = tokenizeKeywords([...terms, ...keywords], category || productName || userMessage);
         if (tokens.length > 0) {
@@ -377,6 +514,15 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
 
     case 'product_availability':
     case 'product_details': {
+      if (ordinalIndexes.length === 1 && previousProducts[ordinalIndexes[0]]) {
+        const target = await Product.findById(previousProducts[ordinalIndexes[0]]._id)
+          .select(PRODUCT_FIELDS)
+          .lean();
+        if (target) {
+          return { type: 'ai_format', data: { intent, products: [target] }, products: [target] };
+        }
+      }
+
       const term = (productName || category || '').trim();
       if (!term) {
         return { type: 'clarify', message: 'Which product would you like me to check?' };
@@ -534,6 +680,28 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
       };
     }
 
+    case 'cancel_order': {
+      if (!user) {
+        return { type: 'direct', message: 'Please log in to manage or cancel your orders.' };
+      }
+      const latestOrder = await Order.findOne({ customer: user._id }).sort({ createdAt: -1 });
+      if (!latestOrder) {
+        return { type: 'direct', message: 'You do not have any orders to cancel.' };
+      }
+      if (latestOrder.orderStatus !== 'processing') {
+        return {
+          type: 'direct',
+          message: `Your latest order (#${String(latestOrder._id).slice(-6)}) is already "${latestOrder.orderStatus}" and can no longer be cancelled online.`,
+        };
+      }
+      latestOrder.orderStatus = 'cancelled';
+      await latestOrder.save();
+      return {
+        type: 'direct',
+        message: `Your order #${String(latestOrder._id).slice(-6)} (₹${Number(latestOrder.totalAmount || 0).toLocaleString('en-IN')}) has been cancelled.`,
+      };
+    }
+
     case 'order_status': {
       if (!user) {
         return {
@@ -599,26 +767,24 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
       return {
         type: 'clarify',
         message:
-          "I didn't quite understand that. Try asking me to search products, build a bundle under a budget, compare two items, or add something to your cart!",
+          "I didn't quite understand that. Try asking me to search products, build a bundle under a budget, compare two items, or manage your cart!",
       };
   }
 }
 
 async function generateGroundedResponse(openai, userMessage, dbResult) {
-  // Strip imageUrl from LLM context so it never emits raw Markdown image links in chat text
+  const stripImages = (arr) =>
+    Array.isArray(arr) ? arr.map(({ imageUrl, ...rest }) => rest) : arr;
+
   const sanitizedData = {
     ...dbResult,
-    ...(Array.isArray(dbResult.products)
-      ? {
-          products: dbResult.products.map(({ imageUrl, ...rest }) => rest),
-        }
-      : {}),
+    ...(dbResult.products ? { products: stripImages(dbResult.products) } : {}),
   };
 
   const completion = await openai.chat.completions.create({
     model: env.openaiModel,
     temperature: 0.3,
-    max_tokens: 220,
+    max_tokens: 180,
     messages: [
       {
         role: 'system',
@@ -628,7 +794,7 @@ CRITICAL RULES:
 2. NEVER invent products, prices, stock counts, or policies not present in the data.
 3. If a product has stock 0, clearly state it is out of stock.
 4. All prices are in Indian Rupees (₹ / INR). Always format prices with ₹.
-5. NEVER include URLs, image links, or Markdown image syntax (![...](...)) in your reply. Interactive product cards with images and Add-to-Cart buttons are rendered automatically below your message—keep your text reply brief (2-3 sentences max) and do NOT repeat full product lists.`,
+5. NEVER include URLs, Markdown images (![...](...)), or per-item Price/Stock lists—interactive product cards rendered below your message already display the image, price, stock, and Add-to-Cart button. Keep your reply to 2-3 concise sentences.`,
       },
       {
         role: 'user',
@@ -638,7 +804,7 @@ CRITICAL RULES:
   });
 
   const rawReply = completion.choices?.[0]?.message?.content?.trim() || FALLBACK_MESSAGE;
-  return rawReply.replace(/!\[[^\]]*\]\([^)]+\)/g, '').trim();
+  return cleanReplyText(rawReply);
 }
 
 async function recordConversationTurn(user, userMessage, assistantReply) {
@@ -646,7 +812,7 @@ async function recordConversationTurn(user, userMessage, assistantReply) {
   try {
     const newEntries = [
       { role: 'user', content: String(userMessage || '').trim() || '(empty)', createdAt: new Date() },
-      { role: 'assistant', content: String(assistantReply || '').slice(0, 900), createdAt: new Date() },
+      { role: 'assistant', content: cleanReplyText(assistantReply).slice(0, 900), createdAt: new Date() },
     ];
     await ChatHistory.findOneAndUpdate(
       { user: user._id },
@@ -694,12 +860,13 @@ export async function handleChatMessage({ message, history = [], user = null, ca
 
   try {
     const parsedIntent = await classifyIntent(openai, message.trim(), history);
-    const dbOutcome = await queryDatabaseForIntent(openai, parsedIntent, message.trim(), user, cartItems);
+    const dbOutcome = await queryDatabaseForIntent(openai, parsedIntent, message.trim(), user, cartItems, history);
 
     if (dbOutcome.type === 'direct' || dbOutcome.type === 'clarify') {
-      await recordConversationTurn(user, message, dbOutcome.message);
+      const cleanMsg = cleanReplyText(dbOutcome.message);
+      await recordConversationTurn(user, message, cleanMsg);
       return {
-        reply: dbOutcome.message,
+        reply: cleanMsg,
         intent: parsedIntent.intent,
         products: dbOutcome.products || [],
         bundle: dbOutcome.bundle || null,
