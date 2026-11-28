@@ -32,8 +32,30 @@ const chatSchema = z.object({
     .default([]),
 });
 
+const generateCopySchema = z.object({
+  name: z.string().min(2, 'Product name is required').max(200),
+  imageUrl: z.string().max(1000).optional().default(''),
+});
+
+function requireAdmin(req, res, next) {
+  if (req.user?.role !== 'admin') {
+    return res.status(403).json({
+      success: false,
+      message: 'Admin access required.',
+    });
+  }
+  next();
+}
+
 router.get('/history', protect, chatController.getHistory);
 router.delete('/history', protect, chatController.clearHistory);
 router.post('/', chatLimiter, optionalAuth, validateBody(chatSchema), chatController.sendMessage);
+router.post(
+  '/generate-copy',
+  protect,
+  requireAdmin,
+  validateBody(generateCopySchema),
+  chatController.generateCopy
+);
 
 export default router;

@@ -42,3 +42,25 @@ export async function clearHistory(req, res, next) {
     next(error);
   }
 }
+
+export async function generateCopy(req, res, next) {
+  try {
+    const { name, imageUrl } = req.body;
+    if (!name || !name.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: 'Product name is required.',
+      });
+    }
+    const result = await chatService.generateProductCopy({
+      name: name.trim(),
+      imageUrl,
+    });
+    res.status(200).json({
+      success: true,
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+}

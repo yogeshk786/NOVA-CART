@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { Sparkles } from 'lucide-react';
+import apiClient from '../../api/axiosClient';
 import Alert from '../common/Alert';
 
 export default function ProductFormModal({ product, onClose, onSave }) {
@@ -12,6 +14,7 @@ export default function ProductFormModal({ product, onClose, onSave }) {
   });
   const [imageFile, setImageFile] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [generating, setGenerating] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -26,6 +29,33 @@ export default function ProductFormModal({ product, onClose, onSave }) {
       });
     }
   }, [product]);
+
+  async function handleGenerateWithAI() {
+    if (!form.name.trim()) {
+      setError('Enter a product name first so AI can generate its description and category.');
+      return;
+    }
+
+    setError('');
+    setGenerating(true);
+    try {
+      const res = await apiClient.post('/chat/generate-copy', {
+        name: form.name.trim(),
+        imageUrl: form.imageUrl.trim(),
+      });
+      const ai = res.data?.data || {};
+      setForm((prev) => ({
+        ...prev,
+        description: ai.description || prev.description,
+        category: ai.category || prev.category,
+        price: prev.price || ai.suggestedPrice || '',
+      }));
+    } catch (err) {
+      setError(err.response?.data?.message || 'AI copy generation failed.');
+    } finally {
+      setGenerating(false);
+    }
+  }
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -67,10 +97,23 @@ export default function ProductFormModal({ product, onClose, onSave }) {
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label className="form-label">Name</label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
+              <label className="form-label" style={{ marginBottom: 0 }}>Name</label>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={handleGenerateWithAI}
+                disabled={generating || !form.name.trim()}
+                style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', fontSize: '0.78rem' }}
+              >
+                <Sparkles size={14} color="#d4af37" />
+                {generating ? 'Generating...' : 'Auto-Generate with AI'}
+              </button>
+            </div>
             <input
               className="input"
               required
+              placeholder="e.g., NovaPulse ANC Wireless Earbuds"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
             />

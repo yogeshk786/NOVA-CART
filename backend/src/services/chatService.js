@@ -14,6 +14,8 @@ const STORE_POLICIES = {
     'To place an order: 1) Browse our catalog and add items to your cart, 2) Open your cart and click Checkout, 3) Enter your shipping address and complete payment.',
 };
 
+const PRODUCT_FIELDS = '_id name price category stock description imageUrl';
+
 const FALLBACK_MESSAGE =
   'Our AI assistant is temporarily unavailable. You can still browse our product catalog, check your cart, or view your orders from your account.';
 
@@ -21,13 +23,12 @@ export function isMeaninglessInput(message) {
   if (typeof message !== 'string') return true;
   const trimmed = message.trim();
   if (trimmed.length < 2) return true;
-  // Reject strings with no alphanumeric characters or only repeated punctuation/gibberish symbols.
   const alnumCount = (trimmed.match(/[a-zA-Z0-9]/g) || []).length;
   return alnumCount < 2;
 }
 
 function escapeRegex(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function extractJsonObject(raw) {
@@ -54,16 +55,24 @@ async function classifyIntent(openai, message, history = []) {
         content: `You are an intent classifier for an e-commerce store assistant.
 Return ONLY a JSON object with these fields:
 {
-  "intent": "product_availability" | "product_search" | "product_details" | "cheapest_product" | "categories" | "order_status" | "cart_info" | "account_info" | "store_policy" | "help" | "unclear",
+  "intent": "product_availability" | "product_search" | "product_details" | "cheapest_product" | "categories" | "add_to_cart" | "build_bundle" | "compare_products" | "low_stock" | "order_status" | "cart_info" | "account_info" | "store_policy" | "help" | "unclear",
   "productName": string | null,
+  "compareTerms": string[],
+  "keywords": string[],
   "category": string | null,
   "maxPrice": number | null,
   "minPrice": number | null,
+  "quantity": number,
+  "stockThreshold": number,
   "storeWideOrders": boolean
 }
 Rules:
+- "Add [product] to cart" / "Buy [product]" -> add_to_cart (extract productName & quantity, default 1)
+- "Build me a [setup/kit/bundle] under [budget]" / "Gift ideas under [price]" -> build_bundle (extract keywords, category, maxPrice)
+- "Compare [A] vs [B]" / "Difference between [A] and [B]" -> compare_products (extract 2-3 names into compareTerms)
+- "Low stock items" / "What needs restocking?" -> low_stock (extract stockThreshold, default 15)
 - "Is [product] in stock?" -> product_availability
-- "Show me [category] under [price]" or "products between X and Y" -> product_search
+- "Show me [category] under [price]" or "Show me products matching: [keywords]" -> product_search (extract keywords, category, maxPrice, minPrice)
 - "Tell me about [product]" -> product_details
 - "What's the cheapest [category/product]?" -> cheapest_product
 - "What do you sell?" / "What categories?" -> categories
@@ -83,10 +92,204 @@ Rules:
   return extractJsonObject(raw);
 }
 
-async function queryDatabaseForIntent(parsed, user, cartItems = []) {
-  const { intent, productName, category, maxPrice, minPrice, storeWideOrders } = parsed;
+async function selectSmartBundle(openai, userMessage, candidates, maxPrice) {
+  const completion = await openai.chat.completions.create({
+    model: env.openaiModel,
+    temperature: 0.2,
+    messages: [
+      {
+        role: 'system',
+        content: `You are a shopping bundle curator. Pick 2 to 4 complementary IN-STOCK products from the provided list whose combined price is <= ${maxPrice || 999999}.
+Return ONLY JSON: { "selectedIds": ["id1", "id2"], "summary": "Short 1-2 sentence explanation of why these items pair well together." }`,
+      },
+      {
+        role: 'user',
+        content: `Request: "${userMessage}"\nBudget: ₹${maxPrice || 'No strict limit'}\nAvailable Products:\n${JSON.stringify(
+          candidates.map((p) => ({
+            id: String(p._id),
+            name: p.name,
+            price: p.price,
+            category: p.category,
+            description: p.description,
+          }))
+        )}`,
+      },
+    ],
+  });
+
+  const parsed = extractJsonObject(completion.choices?.[0]?.message?.content || '{}');
+  const idSet = new Set(parsed.selectedIds || []);
+  let picked = candidates.filter((p) => idSet.has(String(p._id)));
+
+  // Fallback greedy selection if model returns empty
+  if (picked.length === 0) {
+    let running = 0;
+    for (const item of candidates) {
+      if (!maxPrice || running + item.price <= maxPrice) {
+        picked.push(item);
+        running += item.price;
+      }
+      if (picked.length >= 3) break;
+    }
+  }
+
+  const totalPrice = picked.reduce((sum, p) => sum + p.price, 0);
+  return {
+    items: picked,
+    totalPrice,
+    budget: maxPrice || null,
+    summary: parsed.summary || `Here is a curated ${picked.length}-item bundle totaling ₹${totalPrice}.`,
+  };
+}
+
+async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartItems = []) {
+  const {
+    intent,
+    productName,
+    compareTerms = [],
+    keywords = [],
+    category,
+    maxPrice,
+    minPrice,
+    quantity = 1,
+    stockThreshold = 15,
+    storeWideOrders,
+  } = parsed;
 
   switch (intent) {
+    case 'add_to_cart': {
+      const term = (productName || category || '').trim();
+      if (!term) {
+        return { type: 'clarify', message: 'Which product would you like me to add to your cart?' };
+      }
+      const regex = new RegExp(escapeRegex(term), 'i');
+      const matches = await Product.find({ $or: [{ name: regex }, { description: regex }] })
+        .select(PRODUCT_FIELDS)
+        .limit(4)
+        .lean();
+
+      if (matches.length === 0) {
+        return { type: 'direct', message: `Sorry, I couldn't find "${term}" in our catalog.` };
+      }
+
+      const target = matches[0];
+      if (target.stock <= 0) {
+        return {
+          type: 'direct',
+          message: `Sorry, **${target.name}** is currently out of stock.`,
+          products: [target],
+        };
+      }
+
+      const safeQty = Math.min(Math.max(1, Number(quantity) || 1), target.stock);
+      return {
+        type: 'direct',
+        message: `Added **${safeQty} × ${target.name}** (₹${(target.price * safeQty).toLocaleString('en-IN')}) to your cart!`,
+        products: [target],
+        action: {
+          type: 'ADD_TO_CART',
+          product: target,
+          quantity: safeQty,
+        },
+      };
+    }
+
+    case 'build_bundle': {
+      const filter = { stock: { $gt: 0 } };
+      if (maxPrice !== null && maxPrice !== undefined) {
+        filter.price = { $lte: Number(maxPrice) };
+      }
+      if (category) {
+        filter.category = new RegExp(escapeRegex(category.trim()), 'i');
+      } else if (keywords.length > 0) {
+        const kwRegex = new RegExp(keywords.map(escapeRegex).join('|'), 'i');
+        filter.$or = [{ name: kwRegex }, { category: kwRegex }, { description: kwRegex }];
+      }
+
+      let candidates = await Product.find(filter).sort({ price: 1 }).select(PRODUCT_FIELDS).limit(15).lean();
+      if (candidates.length === 0) {
+        candidates = await Product.find({
+          stock: { $gt: 0 },
+          ...(maxPrice !== null && maxPrice !== undefined ? { price: { $lte: Number(maxPrice) } } : {}),
+        })
+          .sort({ price: 1 })
+          .select(PRODUCT_FIELDS)
+          .limit(12)
+          .lean();
+      }
+
+      if (candidates.length === 0) {
+        return {
+          type: 'direct',
+          message: `We don't have enough in-stock products under ₹${maxPrice} to build a bundle right now.`,
+        };
+      }
+
+      const bundle = await selectSmartBundle(openai, userMessage, candidates, maxPrice);
+      return {
+        type: 'direct',
+        message: bundle.summary,
+        products: bundle.items,
+        bundle,
+      };
+    }
+
+    case 'compare_products': {
+      const terms = compareTerms.filter(Boolean).slice(0, 3);
+      if (terms.length < 2) {
+        return {
+          type: 'clarify',
+          message: 'Please name at least two products you want me to compare (e.g., "Compare NovaSound Pro vs StudioPod").',
+        };
+      }
+
+      const results = await Promise.all(
+        terms.map((t) =>
+          Product.findOne({
+            $or: [{ name: new RegExp(escapeRegex(t), 'i') }, { category: new RegExp(escapeRegex(t), 'i') }],
+          })
+            .select(PRODUCT_FIELDS)
+            .lean()
+        )
+      );
+      const found = results.filter(Boolean);
+      if (found.length < 2) {
+        return {
+          type: 'direct',
+          message: `I could only find ${found.length} matching product(s) to compare. Try specifying exact product names from our catalog.`,
+          products: found,
+        };
+      }
+
+      return {
+        type: 'ai_format',
+        data: { intent, products: found },
+        products: found,
+        comparison: { products: found },
+      };
+    }
+
+    case 'low_stock': {
+      if (!user || user.role !== 'admin') {
+        return { type: 'direct', message: 'Low-stock inventory reports are restricted to store administrators.' };
+      }
+      const threshold = Number(stockThreshold) || 15;
+      const lowItems = await Product.find({ stock: { $lte: threshold } })
+        .sort({ stock: 1 })
+        .select(PRODUCT_FIELDS)
+        .limit(15)
+        .lean();
+
+      if (lowItems.length === 0) {
+        return { type: 'direct', message: `All products have more than ${threshold} units in stock.` };
+      }
+      return {
+        type: 'ai_format',
+        data: { intent, threshold, products: lowItems },
+        products: lowItems,
+      };
+    }
+
     case 'product_availability':
     case 'product_details': {
       const term = (productName || category || '').trim();
@@ -95,7 +298,7 @@ async function queryDatabaseForIntent(parsed, user, cartItems = []) {
       }
       const regex = new RegExp(escapeRegex(term), 'i');
       const matches = await Product.find({ $or: [{ name: regex }, { description: regex }] })
-        .select('name price category stock description')
+        .select(PRODUCT_FIELDS)
         .limit(6)
         .lean();
 
@@ -130,24 +333,27 @@ async function queryDatabaseForIntent(parsed, user, cartItems = []) {
         const list = matches.map((p) => `• ${p.name} (₹${p.price.toFixed(2)})`).join('\n');
         return {
           type: 'direct',
-          message: `I found multiple products matching your search:\n${list}\nPlease specify which one you'd like details for.`,
+          message: `I found multiple products matching your search:\n${list}\nClick a product card below or specify which one you'd like details for.`,
           products: matches,
         };
       }
 
-      return { type: 'ai_format', data: { intent, products: matches } };
+      return { type: 'ai_format', data: { intent, products: matches }, products: matches };
     }
 
     case 'product_search': {
       const filter = {};
       if (category) {
         filter.category = new RegExp(escapeRegex(category.trim()), 'i');
+      } else if (keywords.length > 0) {
+        const kwRegex = new RegExp(keywords.filter(Boolean).map(escapeRegex).join('|'), 'i');
+        filter.$or = [{ name: kwRegex }, { category: kwRegex }, { description: kwRegex }];
       } else if (productName) {
         const regex = new RegExp(escapeRegex(productName.trim()), 'i');
         filter.$or = [{ name: regex }, { category: regex }, { description: regex }];
       }
 
-      if (maxPrice !== null && maxPrice !== undefined || minPrice !== null && minPrice !== undefined) {
+      if ((maxPrice !== null && maxPrice !== undefined) || (minPrice !== null && minPrice !== undefined)) {
         filter.price = {};
         if (minPrice !== null && minPrice !== undefined) filter.price.$gte = Number(minPrice);
         if (maxPrice !== null && maxPrice !== undefined) filter.price.$lte = Number(maxPrice);
@@ -155,19 +361,19 @@ async function queryDatabaseForIntent(parsed, user, cartItems = []) {
 
       const products = await Product.find(filter)
         .sort({ price: 1 })
-        .select('name price category stock description')
-        .limit(8)
+        .select(PRODUCT_FIELDS)
+        .limit(12)
         .lean();
 
       if (products.length === 0) {
-        const label = category || productName || 'matching products';
+        const label = category || productName || keywords.join(', ') || 'matching products';
         return {
           type: 'direct',
           message: `Sorry, we don't have ${label} in our catalog matching those criteria.`,
         };
       }
 
-      return { type: 'ai_format', data: { intent, products } };
+      return { type: 'ai_format', data: { intent, products }, products };
     }
 
     case 'cheapest_product': {
@@ -180,7 +386,7 @@ async function queryDatabaseForIntent(parsed, user, cartItems = []) {
 
       const cheapest = await Product.find(filter)
         .sort({ price: 1 })
-        .select('name price category stock description')
+        .select(PRODUCT_FIELDS)
         .limit(3)
         .lean();
 
@@ -191,7 +397,7 @@ async function queryDatabaseForIntent(parsed, user, cartItems = []) {
         };
       }
 
-      return { type: 'ai_format', data: { intent, products: cheapest } };
+      return { type: 'ai_format', data: { intent, products: cheapest }, products: cheapest };
     }
 
     case 'categories': {
@@ -206,13 +412,21 @@ async function queryDatabaseForIntent(parsed, user, cartItems = []) {
       if (!Array.isArray(cartItems) || cartItems.length === 0) {
         return {
           type: 'direct',
-          message: 'Your shopping cart is currently empty. Browse the catalog to add items!',
+          message: 'Your shopping cart is currently empty. Browse the catalog or ask me for recommendations!',
         };
       }
       const totalItems = cartItems.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+      const subtotal = cartItems.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 0), 0);
       return {
         type: 'ai_format',
-        data: { intent, totalItems, cartItems },
+        data: {
+          intent,
+          totalItems,
+          subtotal,
+          freeShippingThreshold: 500,
+          amountNeededForFreeShipping: Math.max(0, 500 - subtotal),
+          cartItems,
+        },
       };
     }
 
@@ -301,7 +515,7 @@ async function queryDatabaseForIntent(parsed, user, cartItems = []) {
       return {
         type: 'clarify',
         message:
-          "I didn't quite understand that. You can ask me about product availability, prices, categories, store policies, or your order status.",
+          "I didn't quite understand that. Try asking me to search products, build a bundle under a budget, compare two items, or add something to your cart!",
       };
   }
 }
@@ -310,17 +524,17 @@ async function generateGroundedResponse(openai, userMessage, dbResult) {
   const completion = await openai.chat.completions.create({
     model: env.openaiModel,
     temperature: 0.3,
-    max_tokens: 300,
+    max_tokens: 350,
     messages: [
       {
         role: 'system',
-        content: `You are a helpful e-commerce store assistant.
+        content: `You are a helpful, persuasive e-commerce shopping assistant for NovaCart.
 CRITICAL RULES:
 1. Answer ONLY using the exact JSON data provided below.
 2. NEVER invent products, prices, stock counts, or policies not present in the data.
 3. If a product has stock 0, clearly state it is out of stock.
 4. All prices are in Indian Rupees (₹ / INR). Always format prices with ₹.
-5. Keep responses concise, friendly, and formatted clearly.`,
+5. Interactive product cards are shown automatically below your message—keep your text concise and highlight key differences or value.`,
       },
       {
         role: 'user',
@@ -368,7 +582,7 @@ export async function clearUserChatHistory(userId) {
 export async function handleChatMessage({ message, history = [], user = null, cartItems = [] }) {
   if (isMeaninglessInput(message)) {
     const reply =
-      "Could you please clarify what you're looking for? You can ask me about product availability, prices, categories, store policies, or your order status.";
+      "Could you clarify what you're looking for? Ask me to search products, compare items, build a budget bundle, or add items to your cart.";
     await recordConversationTurn(user, message, reply);
     return {
       reply,
@@ -385,13 +599,17 @@ export async function handleChatMessage({ message, history = [], user = null, ca
 
   try {
     const parsedIntent = await classifyIntent(openai, message.trim(), history);
-    const dbOutcome = await queryDatabaseForIntent(parsedIntent, user, cartItems);
+    const dbOutcome = await queryDatabaseForIntent(openai, parsedIntent, message.trim(), user, cartItems);
 
     if (dbOutcome.type === 'direct' || dbOutcome.type === 'clarify') {
       await recordConversationTurn(user, message, dbOutcome.message);
       return {
         reply: dbOutcome.message,
         intent: parsedIntent.intent,
+        products: dbOutcome.products || [],
+        bundle: dbOutcome.bundle || null,
+        comparison: dbOutcome.comparison || null,
+        action: dbOutcome.action || null,
       };
     }
 
@@ -400,9 +618,17 @@ export async function handleChatMessage({ message, history = [], user = null, ca
     return {
       reply,
       intent: parsedIntent.intent,
+      products: dbOutcome.products || [],
+      bundle: dbOutcome.bundle || null,
+      comparison: dbOutcome.comparison || null,
+      action: dbOutcome.action || null,
     };
   } catch (error) {
-    logger.error('OpenAI chat service error', error);
+    logger.error('OpenAI chat service error', {
+      message: error.message,
+      cause: error.cause?.message || error.cause,
+      status: error.status,
+    });
     await recordConversationTurn(user, message, FALLBACK_MESSAGE);
     return {
       reply: FALLBACK_MESSAGE,
@@ -410,4 +636,31 @@ export async function handleChatMessage({ message, history = [], user = null, ca
       fallback: true,
     };
   }
+}
+
+export async function generateProductCopy({ name, imageUrl = '' }) {
+  const openai = getOpenAIClient();
+  if (!openai) {
+    throw new Error('AI service is not configured.');
+  }
+
+  const existingCategories = await Product.distinct('category');
+  const completion = await openai.chat.completions.create({
+    model: env.openaiModel,
+    temperature: 0.5,
+    messages: [
+      {
+        role: 'system',
+        content: `You are an e-commerce merchandiser. Given a product title (and optional image URL), generate crisp, high-converting product metadata for an Indian online store.
+Existing store categories: ${existingCategories.join(', ') || 'Electronics, Footwear, Accessories, Home & Kitchen, Fitness, Apparel'}.
+Return ONLY JSON: { "description": "2-sentence compelling product description highlighting key specs and benefits.", "category": "Best matching category", "suggestedPrice": 1499 }`,
+      },
+      {
+        role: 'user',
+        content: `Product Name: ${name}\nImage URL: ${imageUrl || 'None'}`,
+      },
+    ],
+  });
+
+  return extractJsonObject(completion.choices?.[0]?.message?.content || '{}');
 }
