@@ -1,0 +1,26 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import * as chatController from '../controllers/chatController.js';
+import { optionalAuth } from '../middleware/authMiddleware.js';
+import { chatLimiter } from '../middleware/rateLimiter.js';
+import { validateBody } from '../middleware/validateMiddleware.js';
+
+const router = Router();
+
+const chatSchema = z.object({
+  message: z.string().max(500, 'Message cannot exceed 500 characters').optional().default(''),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        content: z.string().max(1000),
+      })
+    )
+    .max(20)
+    .optional()
+    .default([]),
+});
+
+router.post('/', chatLimiter, optionalAuth, validateBody(chatSchema), chatController.sendMessage);
+
+export default router;

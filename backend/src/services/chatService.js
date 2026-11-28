@@ -1,0 +1,295 @@
+import Product from '../models/Product.js';
+import Order from '../models/Order.js';
+import env from '../config/env.js';
+import { getOpenAIClient } from '../config/openai.js';
+import logger from '../utils/logger.js';
+
+const STORE_POLICIES = {
+  returnPolicy:
+    'We offer a 30-day return policy on unused items in original packaging. Refunds are processed within 5-7 business days.',
+  shippingPolicy:
+    'Standard shipping takes 3-5 business days. Free shipping is available on orders over $50.',
+  orderHelp:
+    'To place an order: 1) Browse our catalog and add items to your cart, 2) Open your cart and click Checkout, 3) Enter your shipping address and complete payment.',
+};
+
+const FALLBACK_MESSAGE =
+  'Our AI assistant is temporarily unavailable. You can still browse our product catalog, check your cart, or view your orders from your account.';
+
+export function isMeaninglessInput(message) {
+  if (typeof message !== 'string') return true;
+  const trimmed = message.trim();
+  if (trimmed.length < 2) return true;
+  // Reject strings with no alphanumeric characters or only repeated punctuation/gibberish symbols.
+  const alnumCount = (trimmed.match(/[a-zA-Z0-9]/g) || []).length;
+  return alnumCount < 2;
+}
+
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+async function classifyIntent(openai, message, history = []) {
+  const recentHistory = history.slice(-4).map((m) => ({
+    role: m.role === 'assistant' ? 'assistant' : 'user',
+    content: String(m.content || '').slice(0, 300),
+  }));
+
+  const completion = await openai.chat.completions.create({
+    model: env.openaiModel,
+    temperature: 0,
+    response_format: { type: 'json_object' },
+    messages: [
+      {
+        role: 'system',
+        content: `You are an intent classifier for an e-commerce store assistant.
+Return ONLY a JSON object with these fields:
+{
+  "intent": "product_availability" | "product_search" | "product_details" | "cheapest_product" | "categories" | "order_status" | "store_policy" | "help" | "unclear",
+  "productName": string | null,
+  "category": string | null,
+  "maxPrice": number | null,
+  "minPrice": number | null
+}
+Rules:
+- "Is [product] in stock?" -> product_availability
+- "Show me [category] under [price]" or "products between X and Y" -> product_search
+- "Tell me about [product]" -> product_details
+- "What's the cheapest [category/product]?" -> cheapest_product
+- "What do you sell?" / "What categories?" -> categories
+- "Where is my order?" / "order status" -> order_status
+- "return policy" / "shipping policy" -> store_policy
+- "How do I place an order?" -> help
+- Gibberish or unrelated -> unclear`,
+      },
+      ...recentHistory,
+      { role: 'user', content: message },
+    ],
+  });
+
+  const raw = completion.choices?.[0]?.message?.content || '{}';
+  return JSON.parse(raw);
+}
+
+async function queryDatabaseForIntent(parsed, user) {
+  const { intent, productName, category, maxPrice, minPrice } = parsed;
+
+  switch (intent) {
+    case 'product_availability':
+    case 'product_details': {
+      const term = (productName || category || '').trim();
+      if (!term) {
+        return { type: 'clarify', message: 'Which product would you like me to check?' };
+      }
+      const regex = new RegExp(escapeRegex(term), 'i');
+      const matches = await Product.find({ $or: [{ name: regex }, { description: regex }] })
+        .select('name price category stock description')
+        .limit(6)
+        .lean();
+
+      if (matches.length === 0) {
+        return {
+          type: 'direct',
+          message: `Sorry, we don't have ${term} in our catalog.`,
+        };
+      }
+
+      if (matches.length > 1 && intent === 'product_availability') {
+        const list = matches
+          .map((p) => `• ${p.name} ($${p.price.toFixed(2)}) — ${p.stock > 0 ? `${p.stock} in stock` : 'Out of stock'}`)
+          .join('\n');
+        return {
+          type: 'direct',
+          message: `I found multiple products matching your search:\n${list}`,
+          products: matches,
+        };
+      }
+
+      const primary = matches[0];
+      if (intent === 'product_availability' && primary.stock === 0) {
+        return {
+          type: 'direct',
+          message: `Unfortunately, ${primary.name} is currently out of stock.`,
+          products: [primary],
+        };
+      }
+
+      if (matches.length > 1 && intent === 'product_details') {
+        const list = matches.map((p) => `• ${p.name} ($${p.price.toFixed(2)})`).join('\n');
+        return {
+          type: 'direct',
+          message: `I found multiple products matching your search:\n${list}\nPlease specify which one you'd like details for.`,
+          products: matches,
+        };
+      }
+
+      return { type: 'ai_format', data: { intent, products: matches } };
+    }
+
+    case 'product_search': {
+      const filter = {};
+      if (category) {
+        filter.category = new RegExp(escapeRegex(category.trim()), 'i');
+      } else if (productName) {
+        const regex = new RegExp(escapeRegex(productName.trim()), 'i');
+        filter.$or = [{ name: regex }, { category: regex }, { description: regex }];
+      }
+
+      if (maxPrice !== null && maxPrice !== undefined || minPrice !== null && minPrice !== undefined) {
+        filter.price = {};
+        if (minPrice !== null && minPrice !== undefined) filter.price.$gte = Number(minPrice);
+        if (maxPrice !== null && maxPrice !== undefined) filter.price.$lte = Number(maxPrice);
+      }
+
+      const products = await Product.find(filter)
+        .sort({ price: 1 })
+        .select('name price category stock description')
+        .limit(8)
+        .lean();
+
+      if (products.length === 0) {
+        const label = category || productName || 'matching products';
+        return {
+          type: 'direct',
+          message: `Sorry, we don't have ${label} in our catalog matching those criteria.`,
+        };
+      }
+
+      return { type: 'ai_format', data: { intent, products } };
+    }
+
+    case 'cheapest_product': {
+      const filter = {};
+      const term = (category || productName || '').trim();
+      if (term) {
+        const regex = new RegExp(escapeRegex(term), 'i');
+        filter.$or = [{ category: regex }, { name: regex }];
+      }
+
+      const cheapest = await Product.find(filter)
+        .sort({ price: 1 })
+        .select('name price category stock description')
+        .limit(3)
+        .lean();
+
+      if (cheapest.length === 0) {
+        return {
+          type: 'direct',
+          message: `Sorry, we don't have ${term || 'any products'} in our catalog.`,
+        };
+      }
+
+      return { type: 'ai_format', data: { intent, products: cheapest } };
+    }
+
+    case 'categories': {
+      const categories = await Product.distinct('category');
+      if (categories.length === 0) {
+        return { type: 'direct', message: 'Our catalog is currently empty. Please check back soon!' };
+      }
+      return { type: 'ai_format', data: { intent, categories: categories.sort() } };
+    }
+
+    case 'order_status': {
+      if (!user) {
+        return {
+          type: 'direct',
+          message: 'Please log in to view your orders.',
+        };
+      }
+      const orders = await Order.find({ customer: user._id })
+        .sort({ createdAt: -1 })
+        .select('items totalAmount paymentStatus orderStatus createdAt')
+        .limit(5)
+        .lean();
+
+      if (orders.length === 0) {
+        return {
+          type: 'direct',
+          message: 'You have not placed any orders yet.',
+        };
+      }
+
+      return { type: 'ai_format', data: { intent, orders } };
+    }
+
+    case 'store_policy':
+      return { type: 'ai_format', data: { intent, policies: STORE_POLICIES } };
+
+    case 'help':
+      return { type: 'ai_format', data: { intent, help: STORE_POLICIES.orderHelp } };
+
+    default:
+      return {
+        type: 'clarify',
+        message:
+          "I didn't quite understand that. You can ask me about product availability, prices, categories, store policies, or your order status.",
+      };
+  }
+}
+
+async function generateGroundedResponse(openai, userMessage, dbResult) {
+  const completion = await openai.chat.completions.create({
+    model: env.openaiModel,
+    temperature: 0.3,
+    max_tokens: 300,
+    messages: [
+      {
+        role: 'system',
+        content: `You are a helpful e-commerce store assistant.
+CRITICAL RULES:
+1. Answer ONLY using the exact JSON data provided below.
+2. NEVER invent products, prices, stock counts, or policies not present in the data.
+3. If a product has stock 0, clearly state it is out of stock.
+4. Keep responses concise, friendly, and formatted clearly.`,
+      },
+      {
+        role: 'user',
+        content: `Customer question: "${userMessage}"\n\nVerified Database / Store Data:\n${JSON.stringify(dbResult)}`,
+      },
+    ],
+  });
+
+  return completion.choices?.[0]?.message?.content?.trim() || FALLBACK_MESSAGE;
+}
+
+export async function handleChatMessage({ message, history = [], user = null }) {
+  if (isMeaninglessInput(message)) {
+    return {
+      reply:
+        "Could you please clarify what you're looking for? You can ask me about product availability, prices, categories, store policies, or your order status.",
+      intent: 'unclear',
+    };
+  }
+
+  const openai = getOpenAIClient();
+  if (!openai) {
+    logger.warn('OPENAI_API_KEY is not configured; returning fallback response.');
+    return { reply: FALLBACK_MESSAGE, intent: 'fallback', fallback: true };
+  }
+
+  try {
+    const parsedIntent = await classifyIntent(openai, message.trim(), history);
+    const dbOutcome = await queryDatabaseForIntent(parsedIntent, user);
+
+    if (dbOutcome.type === 'direct' || dbOutcome.type === 'clarify') {
+      return {
+        reply: dbOutcome.message,
+        intent: parsedIntent.intent,
+      };
+    }
+
+    const reply = await generateGroundedResponse(openai, message.trim(), dbOutcome.data);
+    return {
+      reply,
+      intent: parsedIntent.intent,
+    };
+  } catch (error) {
+    logger.error('OpenAI chat service error', error);
+    return {
+      reply: FALLBACK_MESSAGE,
+      intent: 'fallback',
+      fallback: true,
+    };
+  }
+}
