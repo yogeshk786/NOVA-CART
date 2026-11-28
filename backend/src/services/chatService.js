@@ -53,7 +53,7 @@ async function classifyIntent(openai, message, history = []) {
         content: `You are an intent classifier for an e-commerce store assistant.
 Return ONLY a JSON object with these fields:
 {
-  "intent": "product_availability" | "product_search" | "product_details" | "cheapest_product" | "categories" | "order_status" | "cart_info" | "store_policy" | "help" | "unclear",
+  "intent": "product_availability" | "product_search" | "product_details" | "cheapest_product" | "categories" | "order_status" | "cart_info" | "account_info" | "store_policy" | "help" | "unclear",
   "productName": string | null,
   "category": string | null,
   "maxPrice": number | null,
@@ -66,8 +66,9 @@ Rules:
 - "Tell me about [product]" -> product_details
 - "What's the cheapest [category/product]?" -> cheapest_product
 - "What do you sell?" / "What categories?" -> categories
-- Any question about orders, order status, order count, or delivered/shipped/processing orders (e.g., "Where is my order?", "how many orders delivered", "how many orders from store") -> order_status (set storeWideOrders=true if asking about store-wide/all orders rather than "my" orders)
-- Any question about items/orders in the shopping cart (e.g., "how many items in my cart", "what is in my cart") -> cart_info
+- Any question about orders, order status, order details, order count, or delivered/shipped/processing orders -> order_status (set storeWideOrders=true if asking about store-wide/all orders or general order details)
+- Any question about items/orders in the shopping cart -> cart_info
+- Any question about the logged-in user's account, name, email, or role (e.g. "am I admin?", "who am I?", "my account info") -> account_info
 - "return policy" / "shipping policy" -> store_policy
 - "How do I place an order?" -> help
 - Only use "unclear" for gibberish or completely unrelated topics`,
@@ -214,6 +215,26 @@ async function queryDatabaseForIntent(parsed, user, cartItems = []) {
       };
     }
 
+    case 'account_info': {
+      if (!user) {
+        return {
+          type: 'direct',
+          message: 'You are currently browsing as a guest. Please log in to view your account details.',
+        };
+      }
+      return {
+        type: 'ai_format',
+        data: {
+          intent,
+          account: {
+            name: user.name,
+            email: user.email,
+            role: user.role,
+          },
+        },
+      };
+    }
+
     case 'order_status': {
       if (!user) {
         return {
@@ -222,22 +243,29 @@ async function queryDatabaseForIntent(parsed, user, cartItems = []) {
         };
       }
 
-      if (storeWideOrders && user.role === 'admin') {
-        const [totalOrders, deliveredCount, shippedCount, processingCount] = await Promise.all([
+      if (user.role === 'admin') {
+        const [totalOrders, deliveredCount, shippedCount, processingCount, recentOrders] = await Promise.all([
           Order.countDocuments(),
           Order.countDocuments({ orderStatus: 'delivered' }),
           Order.countDocuments({ orderStatus: 'shipped' }),
           Order.countDocuments({ orderStatus: 'processing' }),
+          Order.find()
+            .populate('customer', 'name email')
+            .sort({ createdAt: -1 })
+            .select('items totalAmount paymentStatus orderStatus createdAt customer')
+            .limit(5)
+            .lean(),
         ]);
         return {
           type: 'ai_format',
           data: {
             intent,
-            scope: 'store_wide',
+            scope: storeWideOrders ? 'store_wide' : 'admin_overview',
             totalOrders,
             deliveredCount,
             shippedCount,
             processingCount,
+            recentOrders,
           },
         };
       }

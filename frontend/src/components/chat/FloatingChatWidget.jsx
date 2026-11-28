@@ -1,21 +1,28 @@
 import { useEffect, useRef, useState } from 'react';
 import { MessageCircle, Send, X } from 'lucide-react';
 import apiClient from '../../api/axiosClient';
+import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
 
+const INITIAL_MESSAGE = {
+  role: 'assistant',
+  content:
+    'Hi! I am your NovaCart Store Assistant. Ask me about product availability, prices, categories, store policies, or your orders.',
+};
+
 export default function FloatingChatWidget() {
+  const { user } = useAuth();
   const { items: cartItems } = useCart();
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [messages, setMessages] = useState([
-    {
-      role: 'assistant',
-      content:
-        'Hi! I am your NovaCart Store Assistant. Ask me about product availability, prices, categories, store policies, or your orders.',
-    },
-  ]);
+  const [messages, setMessages] = useState([INITIAL_MESSAGE]);
   const bottomRef = useRef(null);
+
+  useEffect(() => {
+    setMessages([INITIAL_MESSAGE]);
+    setInput('');
+  }, [user?.id]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
