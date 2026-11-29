@@ -931,6 +931,7 @@ export default function HomePage() {
                         flexWrap: 'wrap',
                         gap: '0.4rem',
                         marginTop: '0.45rem',
+                        marginBottom: '0.5rem',
                       }}
                     >
                       <span
@@ -957,7 +958,7 @@ export default function HomePage() {
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
-                      style={{ width: '100%', marginTop: 'auto', paddingTop: '0.45rem', paddingBottom: '0.45rem' }}
+                      style={{ width: '100%', marginTop: 'auto' }}
                       onClick={() => handleAddToCart(deal)}
                     >
                       {isAdded ? <Check size={14} /> : <ShoppingCart size={14} />}
@@ -1034,6 +1035,7 @@ export default function HomePage() {
                     alignItems: 'center',
                     gap: '0.85rem',
                     borderRadius: '16px',
+                    minWidth: 0,
                   }}
                 >
                   <div style={{ position: 'relative', flexShrink: 0 }}>
@@ -1097,14 +1099,15 @@ export default function HomePage() {
                     <Link
                       to={`/products/${item._id}`}
                       style={{
-                        display: 'block',
                         fontWeight: 700,
-                        fontSize: '0.9rem',
+                        fontSize: '0.88rem',
                         color: 'var(--text)',
                         marginTop: '0.12rem',
+                        lineHeight: 1.28,
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
                         overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
                       }}
                     >
                       {item.name}
@@ -1116,7 +1119,7 @@ export default function HomePage() {
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: '0.5rem',
-                        marginTop: '0.42rem',
+                        marginTop: '0.45rem',
                       }}
                     >
                       <span
@@ -1137,13 +1140,14 @@ export default function HomePage() {
                           color: isAdded ? 'var(--tertiary-text)' : 'var(--secondary-text)',
                           border: 'none',
                           borderRadius: '999px',
-                          padding: '0.26rem 0.68rem',
+                          padding: '0.28rem 0.72rem',
                           fontSize: '0.75rem',
                           fontWeight: 700,
                           cursor: 'pointer',
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: '0.25rem',
+                          flexShrink: 0,
                         }}
                       >
                         {isAdded ? <Check size={12} /> : <ShoppingCart size={12} />}
@@ -1461,7 +1465,13 @@ export default function HomePage() {
               <div
                 key={item._id}
                 className="card"
-                style={{ display: 'flex', alignItems: 'flex-start', gap: '0.85rem', padding: '1rem' }}
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '0.85rem',
+                  padding: '1rem',
+                  minWidth: 0,
+                }}
               >
                 <img
                   src={resolveProductImage(item.imageUrl)}
@@ -1480,15 +1490,27 @@ export default function HomePage() {
                   }}
                 />
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      justifyContent: 'space-between',
+                      gap: '0.5rem',
+                      minWidth: 0,
+                    }}
+                  >
                     <Link
                       to={`/products/${item._id}`}
                       style={{
                         fontWeight: 700,
-                        fontSize: '0.9rem',
+                        fontSize: '0.88rem',
+                        lineHeight: 1.3,
+                        minWidth: 0,
+                        flex: 1,
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
                         overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
                       }}
                     >
                       {item.name}
@@ -1498,7 +1520,7 @@ export default function HomePage() {
                         background: 'var(--tertiary)',
                         color: 'var(--tertiary-text)',
                         borderRadius: '999px',
-                        padding: '0.12rem 0.55rem',
+                        padding: '0.14rem 0.55rem',
                         fontSize: '0.74rem',
                         fontWeight: 700,
                         flexShrink: 0,
