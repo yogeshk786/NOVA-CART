@@ -1,7 +1,7 @@
 import Product from '../models/Product.js';
 import AppError from '../utils/AppError.js';
 
-export async function listProducts({ search, category, minPrice, maxPrice, sort, page = 1, limit = 50 }) {
+export async function listProducts({ search, category, minPrice, maxPrice, sort, page = 1, limit = 500 }) {
   const filter = {};
 
   if (category && category !== 'all') {
@@ -32,7 +32,7 @@ export async function listProducts({ search, category, minPrice, maxPrice, sort,
   else if (sort === 'name_asc') sortOption = { name: 1 };
 
   const safePage = Math.max(1, Number(page) || 1);
-  const safeLimit = Math.min(100, Math.max(1, Number(limit) || 50));
+  const safeLimit = Math.min(1000, Math.max(1, Number(limit) || 500));
   const skip = (safePage - 1) * safeLimit;
 
   const [products, total, categories] = await Promise.all([

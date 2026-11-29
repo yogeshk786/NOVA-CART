@@ -11,7 +11,12 @@ function resolveImageUrl(req) {
 
 export async function getProducts(req, res, next) {
   try {
-    const data = await productService.listProducts(req.query);
+    const query = {
+      ...req.query,
+      limit: req.query.limit ? Number(req.query.limit) : 500,
+    };
+
+    const data = await productService.listProducts(query);
     res.status(200).json({
       success: true,
       data,
@@ -40,14 +45,20 @@ export async function createProduct(req, res, next) {
       return next(new AppError('Either an image file or imageUrl is required.', 400));
     }
 
-    const product = await productService.createProduct({
+    const payload = {
       name: req.body.name,
       description: req.body.description,
       price: Number(req.body.price),
       category: req.body.category,
       stock: Number(req.body.stock),
       imageUrl,
-    });
+    };
+
+    if (req.body.compareAtPrice !== undefined && req.body.compareAtPrice !== '') {
+      payload.compareAtPrice = Number(req.body.compareAtPrice);
+    }
+
+    const product = await productService.createProduct(payload);
 
     return res.status(201).json({
       success: true,
@@ -63,6 +74,9 @@ export async function updateProduct(req, res, next) {
   try {
     const updates = { ...req.body };
     if (req.body.price !== undefined) updates.price = Number(req.body.price);
+    if (req.body.compareAtPrice !== undefined && req.body.compareAtPrice !== '') {
+      updates.compareAtPrice = Number(req.body.compareAtPrice);
+    }
     if (req.body.stock !== undefined) updates.stock = Number(req.body.stock);
     if (req.file) {
       updates.imageUrl = resolveImageUrl(req);
