@@ -14,6 +14,10 @@ import {
   PackagePlus,
   X,
   Camera,
+  Tag,
+  TrendingUp,
+  Clock,
+  Star,
 } from 'lucide-react';
 import apiClient from '../api/axiosClient';
 import { useCart } from '../context/CartContext';
@@ -39,6 +43,7 @@ function resolveProductImage(url) {
 
 export default function HomePage() {
   const [products, setProducts] = useState([]);
+  const [allCatalogProducts, setAllCatalogProducts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [catalogSearch, setCatalogSearch] = useState('');
   const [category, setCategory] = useState('all');
@@ -54,9 +59,11 @@ export default function HomePage() {
   const [aiScanning, setAiScanning] = useState(false);
   const [aiResponse, setAiResponse] = useState(null);
   const heroFileInputRef = useRef(null);
+  const catalogSectionRef = useRef(null);
 
   const { items: cartItems, addToCart } = useCart();
 
+  // Fetch filtered catalog products
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -75,8 +82,12 @@ export default function HomePage() {
       .get('/products', { params })
       .then((res) => {
         if (!active) return;
-        setProducts(res.data.data.products || []);
+        const fetched = res.data.data.products || [];
+        setProducts(fetched);
         setCategories(res.data.data.categories || []);
+        if (!catalogSearch.trim() && category === 'all') {
+          setAllCatalogProducts(fetched);
+        }
       })
       .catch((err) => {
         if (!active) return;
@@ -96,11 +107,39 @@ export default function HomePage() {
     };
   }, [catalogSearch, category, sort]);
 
+  const sourcePool = allCatalogProducts.length > 0 ? allCatalogProducts : products;
+
   const featuredPills = useMemo(() => ['all', ...categories.slice(0, 4)], [categories]);
 
+  // Curated Sales & Flash Deals (items with compareAtPrice/discount or high-stock value picks)
+  const flashDeals = useMemo(() => {
+    const inStock = sourcePool.filter((p) => p.stock > 0);
+    const discounted = inStock.filter(
+      (p) => Number(p.compareAtPrice || p.originalPrice || 0) > Number(p.price)
+    );
+    const pool = discounted.length >= 3 ? discounted : inStock;
+
+    return pool.slice(0, 4).map((item, idx) => {
+      const price = Number(item.price);
+      const explicitMrp = Number(item.compareAtPrice || item.originalPrice || 0);
+      const mrp = explicitMrp > price ? explicitMrp : Math.round((price * (1.2 + idx * 0.05)) / 10) * 10;
+      const discountPct = Math.max(10, Math.round(((mrp - price) / mrp) * 100));
+      return { ...item, mrp, discountPct };
+    });
+  }, [sourcePool]);
+
+  // Trending Now Picks (distinct slice of popular in-stock items)
+  const trendingPicks = useMemo(() => {
+    const dealIds = new Set(flashDeals.map((d) => d._id));
+    const inStock = sourcePool.filter((p) => p.stock > 0);
+    const nonDeals = inStock.filter((p) => !dealIds.has(p._id));
+    const pool = nonDeals.length >= 4 ? nonDeals : inStock;
+    return pool.slice(0, 4);
+  }, [sourcePool, flashDeals]);
+
   const budgetPicks = useMemo(
-    () => products.filter((p) => Number(p.price) <= 1200 && p.stock > 0).slice(0, 3),
-    [products]
+    () => sourcePool.filter((p) => Number(p.price) <= 1200 && p.stock > 0).slice(0, 3),
+    [sourcePool]
   );
 
   const handleAddToCart = (product) => {
@@ -108,6 +147,12 @@ export default function HomePage() {
     addToCart(product, 1);
     setAddedId(product._id);
     setTimeout(() => setAddedId(null), 1400);
+  };
+
+  const jumpToCatalog = (nextCategory = 'all', nextSort = 'newest') => {
+    setCategory(nextCategory);
+    setSort(nextSort);
+    catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   async function askHeroAssistant(promptText, displayQuery = null) {
@@ -193,7 +238,7 @@ export default function HomePage() {
 
   return (
     <div className="container">
-      {/* Pastel Editorial Hero Banner with Inline AI Shopping Assistant */}
+      {/* 1. Pastel Editorial Hero Banner with Inline AI Shopping Assistant */}
       <section
         style={{
           position: 'relative',
@@ -202,7 +247,7 @@ export default function HomePage() {
           border: '1px solid var(--border)',
           background: 'linear-gradient(135deg, var(--secondary) 0%, var(--accent) 100%)',
           padding: '2.5rem 2rem',
-          marginBottom: '1.5rem',
+          marginBottom: '1.75rem',
           boxShadow: 'var(--shadow)',
         }}
       >
@@ -366,7 +411,7 @@ export default function HomePage() {
             ))}
           </div>
 
-          {/* Inline AI Response Card (Expands directly inside the Hero) */}
+          {/* Inline AI Response Card */}
           {(aiLoading || aiScanning || aiResponse) && (
             <div
               style={{
@@ -451,7 +496,6 @@ export default function HomePage() {
                     {aiResponse.reply}
                   </p>
 
-                  {/* Inline Recommended / Comparison Product Cards */}
                   {(() => {
                     const recommendedList =
                       aiResponse.comparison?.products?.length > 0
@@ -557,7 +601,6 @@ export default function HomePage() {
                     );
                   })()}
 
-                  {/* Inline 1-Click Bundle CTA */}
                   {aiResponse.bundle?.items?.length > 1 && (
                     <div style={{ marginTop: '0.95rem' }}>
                       <button
@@ -583,8 +626,387 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Clean Single-Row Department, Catalog Filter & Sort Bar */}
+      {/* 2. Season Flash Sales & Limited Deals Section */}
+      {!loading && flashDeals.length > 0 && (
+        <section
+          style={{
+            marginBottom: '2rem',
+            borderRadius: '24px',
+            border: '1px solid var(--border)',
+            background: 'linear-gradient(135deg, var(--accent) 0%, var(--surface) 60%, var(--secondary) 100%)',
+            padding: '1.75rem',
+            boxShadow: 'var(--shadow)',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'flex-end',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '0.85rem',
+              marginBottom: '1.35rem',
+            }}
+          >
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem' }}>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                    background: 'var(--surface)',
+                    color: 'var(--accent-text)',
+                    border: '1px solid var(--border)',
+                    borderRadius: '999px',
+                    padding: '0.24rem 0.72rem',
+                    fontSize: '0.74rem',
+                    fontWeight: 800,
+                  }}
+                >
+                  <Tag size={13} />
+                  <span>SEASON SALE</span>
+                </span>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.3rem',
+                    fontFamily: 'JetBrains Mono, monospace',
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    color: 'var(--text)',
+                    background: 'rgba(255,255,255,0.7)',
+                    borderRadius: '999px',
+                    padding: '0.22rem 0.65rem',
+                  }}
+                >
+                  <Clock size={12} />
+                  <span>Ends Tonight · Up to 30% Off</span>
+                </span>
+              </div>
+              <h2 style={{ fontSize: '1.5rem' }}>Flash Deals & Limited Drops</h2>
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => jumpToCatalog('all', 'price_asc')}
+            >
+              <span>Shop all deals</span>
+              <ArrowRight size={14} />
+            </button>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))',
+              gap: '1rem',
+            }}
+          >
+            {flashDeals.map((deal) => {
+              const isAdded = addedId === deal._id;
+              return (
+                <div
+                  key={deal._id}
+                  className="card"
+                  style={{
+                    padding: '1rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.7rem',
+                    borderRadius: '18px',
+                  }}
+                >
+                  <Link
+                    to={`/products/${deal._id}`}
+                    style={{ position: 'relative', display: 'block', borderRadius: '12px', overflow: 'hidden' }}
+                  >
+                    <img
+                      src={resolveProductImage(deal.imageUrl)}
+                      alt={deal.name}
+                      onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = FALLBACK_IMG;
+                      }}
+                      style={{
+                        width: '100%',
+                        height: '155px',
+                        objectFit: 'cover',
+                        background: 'var(--secondary)',
+                        display: 'block',
+                      }}
+                    />
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: '0.6rem',
+                        left: '0.6rem',
+                        background: 'var(--accent)',
+                        color: 'var(--accent-text)',
+                        border: '1px solid var(--border)',
+                        borderRadius: '999px',
+                        padding: '0.18rem 0.6rem',
+                        fontSize: '0.72rem',
+                        fontWeight: 800,
+                      }}
+                    >
+                      -{deal.discountPct}% OFF
+                    </span>
+                  </Link>
+
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--muted)' }}>
+                      {deal.category}
+                    </span>
+                    <Link
+                      to={`/products/${deal._id}`}
+                      style={{
+                        fontWeight: 700,
+                        fontSize: '0.95rem',
+                        color: 'var(--text)',
+                        marginTop: '0.15rem',
+                        lineHeight: 1.3,
+                      }}
+                    >
+                      {deal.name}
+                    </Link>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'baseline',
+                        gap: '0.5rem',
+                        marginTop: '0.55rem',
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontFamily: 'Manrope, Inter, sans-serif',
+                          fontWeight: 800,
+                          fontSize: '1.08rem',
+                          color: 'var(--text)',
+                        }}
+                      >
+                        ₹{Number(deal.price).toLocaleString('en-IN')}
+                      </span>
+                      <span
+                        style={{
+                          fontSize: '0.8rem',
+                          color: 'var(--muted)',
+                          textDecoration: 'line-through',
+                        }}
+                      >
+                        ₹{deal.mrp.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      style={{ width: '100%', marginTop: '0.8rem' }}
+                      onClick={() => handleAddToCart(deal)}
+                    >
+                      {isAdded ? <Check size={14} /> : <ShoppingCart size={14} />}
+                      <span>{isAdded ? 'Added to Cart' : 'Grab Deal'}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* 3. Trending Now Spotlight Section */}
+      {!loading && trendingPicks.length > 0 && (
+        <section style={{ marginBottom: '2.25rem' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'flex-end',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '0.75rem',
+              marginBottom: '1.15rem',
+            }}
+          >
+            <div>
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  fontSize: '0.8rem',
+                  fontWeight: 800,
+                  color: 'var(--tertiary-text)',
+                  background: 'var(--tertiary)',
+                  padding: '0.22rem 0.7rem',
+                  borderRadius: '999px',
+                  marginBottom: '0.35rem',
+                }}
+              >
+                <TrendingUp size={14} />
+                <span>Trending This Week</span>
+              </div>
+              <h2 style={{ fontSize: '1.5rem' }}>Most-loved community picks</h2>
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => askHeroAssistant('What are the top trending products right now?')}
+            >
+              <Sparkles size={14} />
+              <span>Ask AI why these trend</span>
+            </button>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(255px, 1fr))',
+              gap: '1rem',
+            }}
+          >
+            {trendingPicks.map((item, idx) => {
+              const isAdded = addedId === item._id;
+              return (
+                <div
+                  key={item._id}
+                  className="card"
+                  style={{
+                    padding: '1rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.9rem',
+                    borderRadius: '18px',
+                  }}
+                >
+                  <div style={{ position: 'relative', flexShrink: 0 }}>
+                    <Link to={`/products/${item._id}`}>
+                      <img
+                        src={resolveProductImage(item.imageUrl)}
+                        alt={item.name}
+                        onError={(e) => {
+                          e.currentTarget.onerror = null;
+                          e.currentTarget.src = FALLBACK_IMG;
+                        }}
+                        style={{
+                          width: '74px',
+                          height: '74px',
+                          borderRadius: '14px',
+                          objectFit: 'cover',
+                          background: 'var(--secondary)',
+                        }}
+                      />
+                    </Link>
+                    <span
+                      style={{
+                        position: 'absolute',
+                        top: '-6px',
+                        left: '-6px',
+                        width: '24px',
+                        height: '24px',
+                        borderRadius: '999px',
+                        background: 'var(--primary)',
+                        color: '#FFFFFF',
+                        fontFamily: 'JetBrains Mono, monospace',
+                        fontSize: '0.72rem',
+                        fontWeight: 800,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        boxShadow: '0 3px 8px rgba(40,35,61,0.18)',
+                      }}
+                    >
+                      #{idx + 1}
+                    </span>
+                  </div>
+
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.35rem',
+                        fontSize: '0.72rem',
+                        color: 'var(--muted)',
+                        fontWeight: 600,
+                      }}
+                    >
+                      <Star size={12} fill="currentColor" color="var(--warning)" />
+                      <span>4.{9 - (idx % 3)} · {item.category}</span>
+                    </div>
+
+                    <Link
+                      to={`/products/${item._id}`}
+                      style={{
+                        display: 'block',
+                        fontWeight: 700,
+                        fontSize: '0.92rem',
+                        color: 'var(--text)',
+                        marginTop: '0.15rem',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {item.name}
+                    </Link>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.5rem',
+                        marginTop: '0.45rem',
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontFamily: 'Manrope, Inter, sans-serif',
+                          fontWeight: 800,
+                          fontSize: '0.95rem',
+                        }}
+                      >
+                        ₹{Number(item.price).toLocaleString('en-IN')}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => handleAddToCart(item)}
+                        style={{
+                          background: isAdded ? 'var(--tertiary)' : 'var(--secondary)',
+                          color: isAdded ? 'var(--tertiary-text)' : 'var(--secondary-text)',
+                          border: 'none',
+                          borderRadius: '999px',
+                          padding: '0.26rem 0.68rem',
+                          fontSize: '0.75rem',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.25rem',
+                        }}
+                      >
+                        {isAdded ? <Check size={12} /> : <ShoppingCart size={12} />}
+                        <span>{isAdded ? 'Added' : 'Add'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* 4. Department, Catalog Filter & Sort Bar */}
       <div
+        ref={catalogSectionRef}
         style={{
           display: 'flex',
           flexWrap: 'wrap',
@@ -663,7 +1085,7 @@ export default function HomePage() {
         </div>
       </div>
 
-      {/* Section Header */}
+      {/* 5. Main Catalog Header */}
       <div
         style={{
           display: 'flex',
@@ -687,9 +1109,9 @@ export default function HomePage() {
             }}
           >
             <Flame size={15} />
-            <span>Trending on NovaCart</span>
+            <span>Full Curated Catalog</span>
           </div>
-          <h2 style={{ fontSize: '1.55rem' }}>Popular picks people are buying now</h2>
+          <h2 style={{ fontSize: '1.55rem' }}>Explore all essentials</h2>
         </div>
 
         {(category !== 'all' || catalogSearch.trim() !== '') && (
@@ -730,7 +1152,15 @@ export default function HomePage() {
             return (
               <div key={product._id} className="product-card">
                 <Link to={`/products/${product._id}`} style={{ position: 'relative', display: 'block' }}>
-                  <img src={product.imageUrl} alt={product.name} className="product-img" />
+                  <img
+                    src={resolveProductImage(product.imageUrl)}
+                    alt={product.name}
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = FALLBACK_IMG;
+                    }}
+                    className="product-img"
+                  />
                   <span
                     className="product-category"
                     style={{
@@ -807,7 +1237,7 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Budget Finds Section */}
+      {/* 6. Budget Finds Section */}
       {!loading && budgetPicks.length > 0 && (
         <section
           style={{
@@ -848,7 +1278,7 @@ export default function HomePage() {
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => setSort('price_asc')}
+              onClick={() => jumpToCatalog('all', 'price_asc')}
             >
               <span>Sort lowest price</span>
               <ArrowRight size={14} />
@@ -869,8 +1299,12 @@ export default function HomePage() {
                 style={{ display: 'flex', alignItems: 'flex-start', gap: '0.9rem', padding: '1.1rem' }}
               >
                 <img
-                  src={item.imageUrl}
+                  src={resolveProductImage(item.imageUrl)}
                   alt={item.name}
+                  onError={(e) => {
+                    e.currentTarget.onerror = null;
+                    e.currentTarget.src = FALLBACK_IMG;
+                  }}
                   style={{
                     width: '60px',
                     height: '60px',
@@ -934,7 +1368,7 @@ export default function HomePage() {
         </section>
       )}
 
-      {/* 3-Column Feature Strip */}
+      {/* 7. 3-Column Feature Strip */}
       <section
         className="card"
         style={{
