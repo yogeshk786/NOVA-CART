@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Sparkles,
@@ -11,9 +11,13 @@ import {
   MessageSquare,
   Scale,
   Check,
+  PackagePlus,
+  X,
+  Camera,
 } from 'lucide-react';
 import apiClient from '../api/axiosClient';
 import { useCart } from '../context/CartContext';
+import { detectProductKeywords } from '../utils/visualSearch';
 import Alert from '../components/common/Alert';
 
 const QUICK_PROMPTS = [
@@ -22,17 +26,36 @@ const QUICK_PROMPTS = [
   'Travel backpacks & bags',
 ];
 
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '');
+const FALLBACK_IMG = 'https://placehold.co/300x200/EDE8FF/28233D?text=NovaCart';
+
+function resolveProductImage(url) {
+  if (!url) return FALLBACK_IMG;
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
+    return url;
+  }
+  return `${API_BASE}${url.startsWith('/') ? '' : '/'}${url}`;
+}
+
 export default function HomePage() {
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
-  const [search, setSearch] = useState('');
+  const [catalogSearch, setCatalogSearch] = useState('');
   const [category, setCategory] = useState('all');
   const [sort, setSort] = useState('newest');
   const [loading, setLoading] = useState(true);
   const [wakingServer, setWakingServer] = useState(false);
   const [error, setError] = useState('');
   const [addedId, setAddedId] = useState(null);
-  const { addToCart } = useCart();
+
+  // Inline Hero AI Assistant State
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiScanning, setAiScanning] = useState(false);
+  const [aiResponse, setAiResponse] = useState(null);
+  const heroFileInputRef = useRef(null);
+
+  const { items: cartItems, addToCart } = useCart();
 
   useEffect(() => {
     let active = true;
@@ -44,7 +67,7 @@ export default function HomePage() {
     }, 3000);
 
     const params = {};
-    if (search.trim()) params.search = search.trim();
+    if (catalogSearch.trim()) params.search = catalogSearch.trim();
     if (category !== 'all') params.category = category;
     if (sort !== 'newest') params.sort = sort;
 
@@ -71,7 +94,7 @@ export default function HomePage() {
       active = false;
       clearTimeout(wakeTimer);
     };
-  }, [search, category, sort]);
+  }, [catalogSearch, category, sort]);
 
   const featuredPills = useMemo(() => ['all', ...categories.slice(0, 4)], [categories]);
 
@@ -80,21 +103,97 @@ export default function HomePage() {
     [products]
   );
 
-  const handleOpenChatWithPrompt = (promptText) => {
-    const query = (promptText ?? search).trim();
-    if (query) setSearch(query);
-    window.dispatchEvent(new CustomEvent('novacart:open-chat', { detail: { prompt: query } }));
-  };
-
   const handleAddToCart = (product) => {
+    if (!product || product.stock <= 0) return;
     addToCart(product, 1);
     setAddedId(product._id);
-    setTimeout(() => setAddedId(null), 1200);
+    setTimeout(() => setAddedId(null), 1400);
   };
+
+  async function askHeroAssistant(promptText, displayQuery = null) {
+    const trimmed = (promptText ?? aiPrompt).trim();
+    if (!trimmed || aiLoading) return;
+
+    setAiPrompt(displayQuery || trimmed);
+    setAiLoading(true);
+
+    try {
+      const res = await apiClient.post('/chat', {
+        message: trimmed,
+        history: aiResponse
+          ? [
+              { role: 'user', content: aiResponse.query },
+              { role: 'assistant', content: aiResponse.reply },
+            ]
+          : [],
+        cartItems: cartItems.map((i) => ({ name: i.name, quantity: i.quantity, price: i.price })),
+      });
+
+      const data = res.data?.data || {};
+      if (data.action?.type === 'ADD_TO_CART' && data.action.product) {
+        addToCart(data.action.product, data.action.quantity || 1);
+      }
+
+      setAiResponse({
+        query: displayQuery || trimmed,
+        reply: data.reply || 'Here is what I found across our catalog.',
+        products: data.products || [],
+        bundle: data.bundle || null,
+        comparison: data.comparison || null,
+      });
+    } catch (err) {
+      setAiResponse({
+        query: displayQuery || trimmed,
+        reply:
+          err.response?.data?.message ||
+          'Unable to reach the AI assistant right now. Please try again in a moment.',
+        products: [],
+        bundle: null,
+        comparison: null,
+      });
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
+  async function handleHeroPhotoSearch(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || aiScanning || aiLoading) return;
+
+    setAiScanning(true);
+    try {
+      const { topLabel, keywords } = await detectProductKeywords(file);
+      const searchTerms = keywords.length > 0 ? keywords.join(' ') : topLabel;
+      await askHeroAssistant(
+        `Show me products matching: ${searchTerms}`,
+        `Visual match: "${topLabel}"`
+      );
+    } catch {
+      setAiResponse({
+        query: 'Visual Search',
+        reply: 'Could not read that image. Please try another photo.',
+        products: [],
+        bundle: null,
+        comparison: null,
+      });
+    } finally {
+      setAiScanning(false);
+    }
+  }
+
+  function handleAddHeroBundle(bundle) {
+    if (!bundle?.items?.length) return;
+    bundle.items.forEach((item) => {
+      if (item.stock > 0) addToCart(item, 1);
+    });
+    setAddedId('bundle');
+    setTimeout(() => setAddedId(null), 1600);
+  }
 
   return (
     <div className="container">
-      {/* Pastel Editorial Hero Banner */}
+      {/* Pastel Editorial Hero Banner with Inline AI Shopping Assistant */}
       <section
         style={{
           position: 'relative',
@@ -107,7 +206,7 @@ export default function HomePage() {
           boxShadow: 'var(--shadow)',
         }}
       >
-        <div style={{ position: 'relative', zIndex: 2, maxWidth: '720px' }}>
+        <div style={{ position: 'relative', zIndex: 2, maxWidth: '820px' }}>
           <div
             style={{
               display: 'inline-flex',
@@ -130,16 +229,16 @@ export default function HomePage() {
           <h1 style={{ fontSize: 'clamp(2rem, 4vw, 2.85rem)', lineHeight: 1.15, marginBottom: '0.85rem' }}>
             Find the right product, faster.
           </h1>
-          <p style={{ fontSize: '1rem', color: 'var(--text)', opacity: 0.85, maxWidth: '600px', lineHeight: 1.6 }}>
+          <p style={{ fontSize: '1rem', color: 'var(--text)', opacity: 0.85, maxWidth: '620px', lineHeight: 1.6 }}>
             Tell NovaCart what you need. Your AI shopping assistant compares picks, specs, and prices
-            across our curated catalog before you buy.
+            across our curated catalog right here before you buy.
           </p>
 
-          {/* Hero Search + Ask AI Bar */}
+          {/* Inline Hero Prompt Form */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              handleOpenChatWithPrompt(search);
+              askHeroAssistant(aiPrompt);
             }}
             style={{
               marginTop: '1.5rem',
@@ -177,13 +276,13 @@ export default function HomePage() {
                   flexShrink: 0,
                 }}
               >
-                <Search size={16} />
+                <Sparkles size={16} />
               </span>
               <input
                 type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Ask anything or search — e.g. wireless headphones under ₹3,000"
+                value={aiPrompt}
+                onChange={(e) => setAiPrompt(e.target.value)}
+                placeholder="Ask anything — e.g. wireless headphones under ₹3,000 or build a desk setup"
                 style={{
                   border: 'none',
                   background: 'transparent',
@@ -193,10 +292,50 @@ export default function HomePage() {
                   color: 'var(--text)',
                 }}
               />
+              {aiPrompt && (
+                <button
+                  type="button"
+                  onClick={() => setAiPrompt('')}
+                  aria-label="Clear prompt"
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--muted)',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                  }}
+                >
+                  <X size={16} />
+                </button>
+              )}
             </div>
 
-            <button type="submit" className="btn btn-primary" style={{ padding: '0.72rem 1.15rem', flexShrink: 0 }}>
-              <span>Ask NovaCart</span>
+            <input
+              ref={heroFileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={handleHeroPhotoSearch}
+              style={{ display: 'none' }}
+            />
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => heroFileInputRef.current?.click()}
+              disabled={aiLoading || aiScanning}
+              title="Search by photo"
+              aria-label="Search by photo"
+              style={{ padding: '0.72rem 0.85rem', flexShrink: 0 }}
+            >
+              <Camera size={17} />
+            </button>
+
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={aiLoading || aiScanning || !aiPrompt.trim()}
+              style={{ padding: '0.72rem 1.2rem', flexShrink: 0 }}
+            >
+              <span>{aiLoading || aiScanning ? 'Thinking...' : 'Ask NovaCart'}</span>
               <ArrowRight size={15} />
             </button>
           </form>
@@ -208,7 +347,8 @@ export default function HomePage() {
               <button
                 key={prompt}
                 type="button"
-                onClick={() => handleOpenChatWithPrompt(prompt)}
+                disabled={aiLoading || aiScanning}
+                onClick={() => askHeroAssistant(prompt)}
                 style={{
                   background: 'var(--surface)',
                   border: '1px solid var(--border)',
@@ -225,10 +365,225 @@ export default function HomePage() {
               </button>
             ))}
           </div>
+
+          {/* Inline AI Response Card (Expands directly inside the Hero) */}
+          {(aiLoading || aiScanning || aiResponse) && (
+            <div
+              style={{
+                marginTop: '1.35rem',
+                background: 'var(--surface)',
+                border: '1px solid var(--border)',
+                borderRadius: '18px',
+                padding: '1.25rem',
+                boxShadow: '0 10px 28px rgba(40, 35, 61, 0.08)',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.75rem',
+                  paddingBottom: '0.75rem',
+                  marginBottom: '0.85rem',
+                  borderBottom: '1px solid var(--border)',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <span
+                    style={{
+                      width: '28px',
+                      height: '28px',
+                      borderRadius: '8px',
+                      background: 'var(--secondary)',
+                      color: 'var(--secondary-text)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Sparkles size={15} />
+                  </span>
+                  <strong style={{ fontSize: '0.9rem', color: 'var(--text)' }}>
+                    NovaCart AI Assistant
+                  </strong>
+                  {aiResponse?.query && (
+                    <span style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                      · “{aiResponse.query}”
+                    </span>
+                  )}
+                </div>
+
+                {!aiLoading && !aiScanning && (
+                  <button
+                    type="button"
+                    onClick={() => setAiResponse(null)}
+                    aria-label="Close AI answer"
+                    style={{
+                      background: 'var(--bg)',
+                      border: '1px solid var(--border)',
+                      borderRadius: '8px',
+                      padding: '0.28rem 0.6rem',
+                      fontSize: '0.75rem',
+                      fontWeight: 600,
+                      color: 'var(--muted)',
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.25rem',
+                    }}
+                  >
+                    <X size={13} />
+                    <span>Dismiss</span>
+                  </button>
+                )}
+              </div>
+
+              {aiLoading || aiScanning ? (
+                <p style={{ fontSize: '0.92rem', color: 'var(--muted)', fontWeight: 500 }}>
+                  {aiScanning
+                    ? 'Analyzing your image to match catalog products...'
+                    : 'Searching the curated catalog and comparing options...'}
+                </p>
+              ) : (
+                <>
+                  <p style={{ fontSize: '0.94rem', color: 'var(--text)', lineHeight: 1.6 }}>
+                    {aiResponse.reply}
+                  </p>
+
+                  {/* Inline Recommended / Comparison Product Cards */}
+                  {(() => {
+                    const recommendedList =
+                      aiResponse.comparison?.products?.length > 0
+                        ? aiResponse.comparison.products
+                        : aiResponse.products || [];
+
+                    if (recommendedList.length === 0) return null;
+
+                    return (
+                      <div
+                        style={{
+                          marginTop: '1rem',
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
+                          gap: '0.85rem',
+                        }}
+                      >
+                        {recommendedList.slice(0, 4).map((item) => {
+                          const isItemAdded = addedId === item._id;
+                          return (
+                            <div
+                              key={item._id}
+                              style={{
+                                border: '1px solid var(--border)',
+                                borderRadius: '14px',
+                                padding: '0.75rem',
+                                background: 'var(--bg)',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                justifyContent: 'space-between',
+                                gap: '0.55rem',
+                              }}
+                            >
+                              <Link
+                                to={`/products/${item._id}`}
+                                style={{ display: 'flex', gap: '0.65rem', alignItems: 'center' }}
+                              >
+                                <img
+                                  src={resolveProductImage(item.imageUrl)}
+                                  alt={item.name}
+                                  onError={(e) => {
+                                    e.currentTarget.onerror = null;
+                                    e.currentTarget.src = FALLBACK_IMG;
+                                  }}
+                                  style={{
+                                    width: '54px',
+                                    height: '54px',
+                                    borderRadius: '10px',
+                                    objectFit: 'cover',
+                                    background: 'var(--secondary)',
+                                    flexShrink: 0,
+                                  }}
+                                />
+                                <div style={{ minWidth: 0 }}>
+                                  <div
+                                    style={{
+                                      fontWeight: 700,
+                                      fontSize: '0.85rem',
+                                      color: 'var(--text)',
+                                      lineHeight: 1.25,
+                                      display: '-webkit-box',
+                                      WebkitLineClamp: 2,
+                                      WebkitBoxOrient: 'vertical',
+                                      overflow: 'hidden',
+                                    }}
+                                  >
+                                    {item.name}
+                                  </div>
+                                  <div
+                                    style={{
+                                      fontFamily: 'Manrope, Inter, sans-serif',
+                                      fontWeight: 800,
+                                      fontSize: '0.9rem',
+                                      color: 'var(--text)',
+                                      marginTop: '0.2rem',
+                                    }}
+                                  >
+                                    ₹{Number(item.price).toLocaleString('en-IN')}
+                                  </div>
+                                </div>
+                              </Link>
+
+                              <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                style={{ width: '100%' }}
+                                disabled={item.stock <= 0}
+                                onClick={() => handleAddToCart(item)}
+                              >
+                                {isItemAdded ? <Check size={14} /> : <ShoppingCart size={14} />}
+                                <span>
+                                  {item.stock <= 0
+                                    ? 'Sold Out'
+                                    : isItemAdded
+                                      ? 'Added to Cart'
+                                      : 'Add to Cart'}
+                                </span>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Inline 1-Click Bundle CTA */}
+                  {aiResponse.bundle?.items?.length > 1 && (
+                    <div style={{ marginTop: '0.95rem' }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => handleAddHeroBundle(aiResponse.bundle)}
+                      >
+                        <PackagePlus size={15} />
+                        <span>
+                          {addedId === 'bundle'
+                            ? 'Entire Bundle Added!'
+                            : `Add Entire Bundle (₹${Number(
+                                aiResponse.bundle.totalPrice
+                              ).toLocaleString('en-IN')})`}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
         </div>
       </section>
 
-      {/* Clean Single-Row Department & Sort Bar */}
+      {/* Clean Single-Row Department, Catalog Filter & Sort Bar */}
       <div
         style={{
           display: 'flex',
@@ -257,10 +612,30 @@ export default function HomePage() {
           ))}
         </div>
 
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.6rem', flex: '1 1 auto', justifyContent: 'flex-end' }}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '0.6rem',
+            flex: '1 1 auto',
+            justifyContent: 'flex-end',
+            alignItems: 'center',
+          }}
+        >
+          <div className="search-wrap" style={{ minWidth: '210px' }}>
+            <Search size={15} />
+            <input
+              className="input"
+              style={{ paddingTop: '0.48rem', paddingBottom: '0.48rem', fontSize: '0.84rem' }}
+              placeholder="Filter catalog..."
+              value={catalogSearch}
+              onChange={(e) => setCatalogSearch(e.target.value)}
+            />
+          </div>
+
           <select
             className="select"
-            style={{ width: 'auto', minWidth: '185px', padding: '0.5rem 0.85rem', fontSize: '0.84rem' }}
+            style={{ width: 'auto', minWidth: '175px', padding: '0.5rem 0.85rem', fontSize: '0.84rem' }}
             value={category}
             onChange={(e) => setCategory(e.target.value)}
             aria-label="Filter by category"
@@ -275,7 +650,7 @@ export default function HomePage() {
 
           <select
             className="select"
-            style={{ width: 'auto', minWidth: '175px', padding: '0.5rem 0.85rem', fontSize: '0.84rem' }}
+            style={{ width: 'auto', minWidth: '165px', padding: '0.5rem 0.85rem', fontSize: '0.84rem' }}
             value={sort}
             onChange={(e) => setSort(e.target.value)}
             aria-label="Sort products"
@@ -317,13 +692,13 @@ export default function HomePage() {
           <h2 style={{ fontSize: '1.55rem' }}>Popular picks people are buying now</h2>
         </div>
 
-        {(category !== 'all' || search.trim() !== '') && (
+        {(category !== 'all' || catalogSearch.trim() !== '') && (
           <button
             type="button"
             className="btn btn-secondary btn-sm"
             onClick={() => {
               setCategory('all');
-              setSearch('');
+              setCatalogSearch('');
               setSort('newest');
             }}
           >

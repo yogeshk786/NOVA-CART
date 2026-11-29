@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Sparkles, Eye, EyeOff, CheckCircle2, ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import Alert from '../components/common/Alert';
@@ -11,8 +11,13 @@ export default function RegisterPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const { register } = useAuth();
+  const { user, loading: authLoading, register } = useAuth();
   const navigate = useNavigate();
+
+  // Redirect already-authenticated users away from the registration screen
+  if (!authLoading && user) {
+    return <Navigate to="/" replace />;
+  }
 
   const isPasswordValid = password.length >= 6;
 
@@ -135,7 +140,7 @@ export default function RegisterPage() {
                 placeholder="Create a strong password"
                 required
                 minLength={6}
-                style={{ paddingRight: '2.6rem' }}
+                style={{ paddingRight: '4.25rem' }}
                 value={password}
                 onChange={(e) => {
                   if (error) setError('');
@@ -148,7 +153,7 @@ export default function RegisterPage() {
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
                 style={{
                   position: 'absolute',
-                  right: '0.75rem',
+                  right: '2.35rem',
                   top: '50%',
                   transform: 'translateY(-50%)',
                   background: 'transparent',
@@ -157,6 +162,7 @@ export default function RegisterPage() {
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
+                  padding: '0.2rem',
                 }}
               >
                 {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
