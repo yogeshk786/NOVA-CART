@@ -1,1483 +1,1068 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Sparkles,
-  Search,
-  ArrowRight,
-  Flame,
-  ShoppingCart,
-  BadgeIndianRupee,
-  SearchCheck,
-  MessageSquare,
-  Scale,
+  Bell,
   Check,
-  PackagePlus,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  LogOut,
+  Menu,
+  Package,
+  Search,
+  Settings,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  User,
   X,
-  Camera,
-  Tag,
-  TrendingUp,
-  Clock,
-  Star,
 } from 'lucide-react';
-import apiClient from '../api/axiosClient';
-import { useCart } from '../context/CartContext';
-import { detectProductKeywords } from '../utils/visualSearch';
-import Alert from '../components/common/Alert';
+import { useAuth } from '../../context/AuthContext';
+import { useCart } from '../../context/CartContext';
 
-const QUICK_PROMPTS = [
-  'Best headphones under ₹3,000',
-  'Desk setup essentials',
-  'Travel backpacks & bags',
+const NEWS_UPDATES = [
+  {
+    badge: 'FREE SHIPPING',
+    text: 'Complimentary express delivery on all orders above ₹500 across India.',
+    ctaLabel: 'Browse Catalog',
+    ctaTo: '/',
+  },
+  {
+    badge: 'VISUAL AI',
+    text: 'Upload any product photo in the hero bar to find instant catalog matches.',
+    ctaLabel: 'Try It Now',
+    ctaTo: '/',
+  },
+  {
+    badge: 'NEW DROPS',
+    text: 'Fresh seasonal arrivals added across Audio, Workspace & Everyday Tech.',
+    ctaLabel: 'Explore Picks',
+    ctaTo: '/',
+  },
 ];
 
-const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '');
-const FALLBACK_IMG = 'https://placehold.co/300x200/EDE8FF/28233D?text=NovaCart';
+export default function Navbar() {
+  const { user, isAdmin, logout } = useAuth();
+  const { totalItems, subtotal } = useCart();
+  const navigate = useNavigate();
+  const location = useLocation();
 
-function resolveProductImage(url) {
-  if (!url) return FALLBACK_IMG;
-  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
-    return url;
-  }
-  return `${API_BASE}${url.startsWith('/') ? '' : '/'}${url}`;
-}
+  const [newsIndex, setNewsIndex] = useState(0);
+  const [newsPaused, setNewsPaused] = useState(false);
+  const [isScrolled, setIsScrolled] = useState(false);
+  const [navSearch, setNavSearch] = useState('');
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [prefsSaved, setPrefsSaved] = useState(false);
 
-export default function HomePage() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [products, setProducts] = useState([]);
-  const [allCatalogProducts, setAllCatalogProducts] = useState([]);
-  const [categories, setCategories] = useState([]);
-  const [catalogSearch, setCatalogSearch] = useState(() => searchParams.get('search') || '');
-  const [category, setCategory] = useState('all');
-  const [sort, setSort] = useState('newest');
-  const [loading, setLoading] = useState(true);
-  const [wakingServer, setWakingServer] = useState(false);
-  const [error, setError] = useState('');
-  const [addedId, setAddedId] = useState(null);
-
-  // Inline Hero AI Assistant State
-  const [aiPrompt, setAiPrompt] = useState('');
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiScanning, setAiScanning] = useState(false);
-  const [aiResponse, setAiResponse] = useState(null);
-  const heroFileInputRef = useRef(null);
-  const catalogSectionRef = useRef(null);
-
-  const { items: cartItems, addToCart } = useCart();
-
-  // Sync URL ?search= parameter from Navbar scroll search bar
-  useEffect(() => {
-    const urlQuery = searchParams.get('search');
-    if (urlQuery !== null && urlQuery !== catalogSearch) {
-      setCatalogSearch(urlQuery);
-      catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const [prefs, setPrefs] = useState(() => {
+    try {
+      const saved = localStorage.getItem('novacart_ui_prefs');
+      return saved
+        ? JSON.parse(saved)
+        : {
+            shippingNudges: true,
+            aiSuggestions: true,
+            orderUpdates: true,
+          };
+    } catch {
+      return { shippingNudges: true, aiSuggestions: true, orderUpdates: true };
     }
-  }, [searchParams]);
+  });
 
-  // Listen for direct navbar search events when already on '/'
+  const dropdownRef = useRef(null);
+  const navSearchInputRef = useRef(null);
+
+  // Detect scroll reliably even when html/body has overflow-x: hidden
   useEffect(() => {
-    function handleNavSearchEvent(e) {
-      const nextQuery = e.detail?.query ?? '';
-      setCatalogSearch(nextQuery);
-      if (nextQuery) {
-        catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    function checkScrollPosition(e) {
+      if (location.pathname !== '/') {
+        setIsScrolled(true);
+        return;
       }
+
+      const mainEl = document.querySelector('main');
+      if (mainEl) {
+        const scrolledPastHero = mainEl.getBoundingClientRect().top < -140;
+        setIsScrolled(scrolledPastHero);
+        return;
+      }
+
+      const windowScroll =
+        window.scrollY ||
+        window.pageYOffset ||
+        document.documentElement.scrollTop ||
+        document.body.scrollTop ||
+        0;
+      const targetScroll =
+        e?.target && typeof e.target.scrollTop === 'number' ? e.target.scrollTop : 0;
+
+      setIsScrolled(Math.max(windowScroll, targetScroll) > 180);
     }
-    window.addEventListener('novacart:catalog-search', handleNavSearchEvent);
-    return () => window.removeEventListener('novacart:catalog-search', handleNavSearchEvent);
-  }, []);
 
-  // Fetch filtered catalog products
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError('');
-
-    const wakeTimer = setTimeout(() => {
-      if (active) setWakingServer(true);
-    }, 3000);
-
-    const params = {};
-    if (catalogSearch.trim()) params.search = catalogSearch.trim();
-    if (category !== 'all') params.category = category;
-    if (sort !== 'newest') params.sort = sort;
-
-    apiClient
-      .get('/products', { params })
-      .then((res) => {
-        if (!active) return;
-        const fetched = res.data.data.products || [];
-        setProducts(fetched);
-        setCategories(res.data.data.categories || []);
-        if (!catalogSearch.trim() && category === 'all') {
-          setAllCatalogProducts(fetched);
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err.response?.data?.message || 'Failed to load products.');
-      })
-      .finally(() => {
-        clearTimeout(wakeTimer);
-        if (active) {
-          setLoading(false);
-          setWakingServer(false);
-        }
-      });
+    checkScrollPosition();
+    window.addEventListener('scroll', checkScrollPosition, { passive: true });
+    document.addEventListener('scroll', checkScrollPosition, { passive: true, capture: true });
+    window.addEventListener('resize', checkScrollPosition, { passive: true });
 
     return () => {
-      active = false;
-      clearTimeout(wakeTimer);
+      window.removeEventListener('scroll', checkScrollPosition);
+      document.removeEventListener('scroll', checkScrollPosition, { capture: true });
+      window.removeEventListener('resize', checkScrollPosition);
     };
-  }, [catalogSearch, category, sort]);
+  }, [location.pathname]);
 
-  const sourcePool = allCatalogProducts.length > 0 ? allCatalogProducts : products;
+  // Keep navbar search synced with URL ?search= param
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    setNavSearch(params.get('search') || '');
+  }, [location.search]);
 
-  const featuredPills = useMemo(() => ['all', ...categories.slice(0, 4)], [categories]);
+  // Rotate store news ticker every 4.5s unless hovered
+  useEffect(() => {
+    if (newsPaused) return undefined;
+    const timer = setInterval(() => {
+      setNewsIndex((prev) => (prev + 1) % NEWS_UPDATES.length);
+    }, 4500);
+    return () => clearInterval(timer);
+  }, [newsPaused]);
 
-  // Curated Sales & Flash Deals (items with compareAtPrice/discount or high-stock value picks)
-  const flashDeals = useMemo(() => {
-    const inStock = sourcePool.filter((p) => p.stock > 0);
-    const discounted = inStock.filter(
-      (p) => Number(p.compareAtPrice || p.originalPrice || 0) > Number(p.price)
-    );
-    const pool = discounted.length >= 3 ? discounted : inStock;
+  // Close menus whenever route changes
+  useEffect(() => {
+    setProfileOpen(false);
+    setMobileOpen(false);
+  }, [location.pathname]);
 
-    return pool.slice(0, 4).map((item, idx) => {
-      const price = Number(item.price);
-      const explicitMrp = Number(item.compareAtPrice || item.originalPrice || 0);
-      const mrp =
-        explicitMrp > price ? explicitMrp : Math.round((price * (1.2 + idx * 0.05)) / 10) * 10;
-      const discountPct = Math.max(10, Math.round(((mrp - price) / mrp) * 100));
-      return { ...item, mrp, discountPct };
-    });
-  }, [sourcePool]);
-
-  // Trending Now Picks (distinct slice of popular in-stock items)
-  const trendingPicks = useMemo(() => {
-    const dealIds = new Set(flashDeals.map((d) => d._id));
-    const inStock = sourcePool.filter((p) => p.stock > 0);
-    const nonDeals = inStock.filter((p) => !dealIds.has(p._id));
-    const pool = nonDeals.length >= 4 ? nonDeals : inStock;
-    return pool.slice(0, 4);
-  }, [sourcePool, flashDeals]);
-
-  const budgetPicks = useMemo(
-    () => sourcePool.filter((p) => Number(p.price) <= 1200 && p.stock > 0).slice(0, 3),
-    [sourcePool]
-  );
-
-  const handleAddToCart = (product) => {
-    if (!product || product.stock <= 0) return;
-    addToCart(product, 1);
-    setAddedId(product._id);
-    setTimeout(() => setAddedId(null), 1400);
-  };
-
-  const jumpToCatalog = (nextCategory = 'all', nextSort = 'newest') => {
-    setCategory(nextCategory);
-    setSort(nextSort);
-    catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-
-  async function askHeroAssistant(promptText, displayQuery = null) {
-    const trimmed = (promptText ?? aiPrompt).trim();
-    if (!trimmed || aiLoading) return;
-
-    setAiPrompt(displayQuery || trimmed);
-    setAiLoading(true);
-
-    try {
-      const res = await apiClient.post('/chat', {
-        message: trimmed,
-        history: aiResponse
-          ? [
-              { role: 'user', content: aiResponse.query },
-              { role: 'assistant', content: aiResponse.reply },
-            ]
-          : [],
-        cartItems: cartItems.map((i) => ({ name: i.name, quantity: i.quantity, price: i.price })),
-      });
-
-      const data = res.data?.data || {};
-      if (data.action?.type === 'ADD_TO_CART' && data.action.product) {
-        addToCart(data.action.product, data.action.quantity || 1);
+  // Close dropdowns/modals on outside click or Escape; focus search on "/"
+  useEffect(() => {
+    function handleOutsideClick(e) {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setProfileOpen(false);
       }
+    }
+    function handleKeyDown(e) {
+      if (e.key === 'Escape') {
+        setProfileOpen(false);
+        setMobileOpen(false);
+        setSettingsOpen(false);
+      }
+      const tag = document.activeElement?.tagName;
+      if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA' && isScrolled) {
+        e.preventDefault();
+        navSearchInputRef.current?.focus();
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isScrolled]);
 
-      setAiResponse({
-        query: displayQuery || trimmed,
-        reply: data.reply || 'Here is what I found across our catalog.',
-        products: data.products || [],
-        bundle: data.bundle || null,
-        comparison: data.comparison || null,
-      });
-    } catch (err) {
-      setAiResponse({
-        query: displayQuery || trimmed,
-        reply:
-          err.response?.data?.message ||
-          'Unable to reach the AI assistant right now. Please try again in a moment.',
-        products: [],
-        bundle: null,
-        comparison: null,
-      });
-    } finally {
-      setAiLoading(false);
+  function handleNavSearchSubmit(e) {
+    e.preventDefault();
+    const trimmed = navSearch.trim();
+    window.dispatchEvent(new CustomEvent('novacart:catalog-search', { detail: { query: trimmed } }));
+    navigate(trimmed ? `/?search=${encodeURIComponent(trimmed)}` : '/');
+  }
+
+  function handleClearNavSearch() {
+    setNavSearch('');
+    window.dispatchEvent(new CustomEvent('novacart:catalog-search', { detail: { query: '' } }));
+    if (location.pathname === '/' && location.search) {
+      navigate('/');
     }
   }
 
-  async function handleHeroPhotoSearch(e) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || aiScanning || aiLoading) return;
+  function handleLogout() {
+    setProfileOpen(false);
+    setMobileOpen(false);
+    logout();
+    navigate('/');
+  }
 
-    setAiScanning(true);
+  function handleSavePrefs(e) {
+    e.preventDefault();
     try {
-      const { topLabel, keywords } = await detectProductKeywords(file);
-      const searchTerms = keywords.length > 0 ? keywords.join(' ') : topLabel;
-      await askHeroAssistant(
-        `Show me products matching: ${searchTerms}`,
-        `Visual match: "${topLabel}"`
-      );
+      localStorage.setItem('novacart_ui_prefs', JSON.stringify(prefs));
     } catch {
-      setAiResponse({
-        query: 'Visual Search',
-        reply: 'Could not read that image. Please try another photo.',
-        products: [],
-        bundle: null,
-        comparison: null,
-      });
-    } finally {
-      setAiScanning(false);
+      // Ignore storage quota restrictions
     }
+    setPrefsSaved(true);
+    setTimeout(() => {
+      setPrefsSaved(false);
+      setSettingsOpen(false);
+    }, 850);
   }
 
-  function handleAddHeroBundle(bundle) {
-    if (!bundle?.items?.length) return;
-    bundle.items.forEach((item) => {
-      if (item.stock > 0) addToCart(item, 1);
-    });
-    setAddedId('bundle');
-    setTimeout(() => setAddedId(null), 1600);
-  }
+  const currentNews = NEWS_UPDATES[newsIndex];
+  const initials = (user?.name || user?.email || 'U')
+    .split(' ')
+    .map((part) => part[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+
+  const pillLinkStyle = ({ isActive }) => ({
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '0.4rem',
+    padding: '0.42rem 0.85rem',
+    borderRadius: '999px',
+    fontSize: '0.85rem',
+    fontWeight: isActive ? 700 : 600,
+    color: isActive ? 'var(--secondary-text)' : 'var(--text)',
+    background: isActive ? 'var(--secondary)' : 'transparent',
+    transition: 'all 0.16s ease',
+    whiteSpace: 'nowrap',
+  });
 
   return (
-    <div className="container">
-      {/* 1. Pastel Editorial Hero Banner with Inline AI Shopping Assistant */}
-      <section
+    <>
+      <header
         style={{
-          position: 'relative',
-          overflow: 'hidden',
-          borderRadius: '24px',
-          border: '1px solid var(--border)',
-          background: 'linear-gradient(135deg, var(--secondary) 0%, var(--accent) 100%)',
-          padding: '2.5rem 2rem',
-          marginBottom: '1.75rem',
-          boxShadow: 'var(--shadow)',
+          position: 'sticky',
+          top: 0,
+          zIndex: 50,
+          background: isScrolled ? 'rgba(251, 249, 255, 0.96)' : 'rgba(251, 249, 255, 0.92)',
+          backdropFilter: 'blur(12px)',
+          borderBottom: '1px solid var(--border)',
+          boxShadow: isScrolled ? '0 8px 26px rgba(40, 35, 61, 0.06)' : 'none',
+          transition: 'box-shadow 0.22s ease, background 0.22s ease',
         }}
       >
-        <div style={{ position: 'relative', zIndex: 2, maxWidth: '820px' }}>
+        {/* Top News & Announcements Bar */}
+        <div
+          onMouseEnter={() => setNewsPaused(true)}
+          onMouseLeave={() => setNewsPaused(false)}
+          style={{
+            background:
+              'linear-gradient(90deg, var(--secondary) 0%, var(--tertiary) 50%, var(--accent) 100%)',
+            borderBottom: '1px solid var(--border)',
+            padding: '0.36rem 1rem',
+            fontSize: '0.78rem',
+            color: 'var(--text)',
+          }}
+        >
           <div
             style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.45rem',
-              background: 'var(--surface)',
-              border: '1px solid var(--border)',
-              borderRadius: '999px',
-              padding: '0.35rem 0.85rem',
-              fontSize: '0.76rem',
-              fontWeight: 700,
-              color: 'var(--secondary-text)',
-              marginBottom: '1rem',
-            }}
-          >
-            <Sparkles size={14} />
-            <span>AI-powered NovaCart shopping</span>
-          </div>
-
-          <h1 style={{ fontSize: 'clamp(2rem, 4vw, 2.85rem)', lineHeight: 1.15, marginBottom: '0.85rem' }}>
-            Find the right product, faster.
-          </h1>
-          <p style={{ fontSize: '1rem', color: 'var(--text)', opacity: 0.85, maxWidth: '620px', lineHeight: 1.6 }}>
-            Tell NovaCart what you need. Your AI shopping assistant compares picks, specs, and prices
-            across our curated catalog right here before you buy.
-          </p>
-
-          {/* Inline Hero Prompt Form */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              askHeroAssistant(aiPrompt);
-            }}
-            style={{
-              marginTop: '1.5rem',
-              background: 'var(--surface)',
-              border: '1px solid var(--border)',
-              borderRadius: '16px',
-              padding: '0.45rem',
-              boxShadow: 'var(--shadow)',
+              maxWidth: '1280px',
+              margin: '0 auto',
               display: 'flex',
               alignItems: 'center',
-              gap: '0.5rem',
+              justifyContent: 'space-between',
+              gap: '0.75rem',
             }}
           >
+            <button
+              type="button"
+              onClick={() =>
+                setNewsIndex((prev) => (prev - 1 + NEWS_UPDATES.length) % NEWS_UPDATES.length)
+              }
+              aria-label="Previous news update"
+              style={{
+                background: 'rgba(255, 255, 255, 0.72)',
+                border: '1px solid var(--border)',
+                borderRadius: '999px',
+                width: '22px',
+                height: '22px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                color: 'var(--text)',
+                flexShrink: 0,
+              }}
+            >
+              <ChevronLeft size={13} />
+            </button>
+
             <div
               style={{
-                flex: 1,
                 display: 'flex',
                 alignItems: 'center',
-                gap: '0.65rem',
-                background: 'var(--bg)',
-                borderRadius: '12px',
-                padding: '0.55rem 0.85rem',
+                justifyContent: 'center',
+                gap: '0.55rem',
+                flexWrap: 'wrap',
+                textAlign: 'center',
+                flex: 1,
               }}
             >
               <span
                 style={{
-                  width: '32px',
-                  height: '32px',
-                  borderRadius: '8px',
-                  background: 'var(--secondary)',
+                  background: 'var(--surface)',
                   color: 'var(--secondary-text)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
+                  border: '1px solid var(--border)',
+                  borderRadius: '999px',
+                  padding: '0.1rem 0.55rem',
+                  fontSize: '0.67rem',
+                  fontWeight: 800,
+                  letterSpacing: '0.04em',
                 }}
               >
-                <Sparkles size={16} />
+                {currentNews.badge}
               </span>
+              <span style={{ fontWeight: 600 }}>{currentNews.text}</span>
+              <Link
+                to={currentNews.ctaTo}
+                style={{
+                  fontWeight: 700,
+                  color: 'var(--secondary-text)',
+                  textDecoration: 'underline',
+                  textUnderlineOffset: '3px',
+                }}
+              >
+                {currentNews.ctaLabel} →
+              </Link>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setNewsIndex((prev) => (prev + 1) % NEWS_UPDATES.length)}
+              aria-label="Next news update"
+              style={{
+                background: 'rgba(255, 255, 255, 0.72)',
+                border: '1px solid var(--border)',
+                borderRadius: '999px',
+                width: '22px',
+                height: '22px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: 'pointer',
+                color: 'var(--text)',
+                flexShrink: 0,
+              }}
+            >
+              <ChevronRight size={13} />
+            </button>
+          </div>
+        </div>
+
+        {/* Main Brand, Scroll-Reveal Search Bar, Navigation & Profile Bar */}
+        <div
+          style={{
+            maxWidth: '1280px',
+            margin: '0 auto',
+            padding: '0.72rem 1.25rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.9rem',
+          }}
+        >
+          {/* Appealing Brand Name Bar */}
+          <Link
+            to="/"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.7rem',
+              textDecoration: 'none',
+              flexShrink: 0,
+            }}
+          >
+            <span
+              style={{
+                width: '38px',
+                height: '38px',
+                borderRadius: '12px',
+                background: 'linear-gradient(135deg, var(--primary) 0%, #443B6E 100%)',
+                color: '#EDE8FF',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                boxShadow: '0 4px 12px rgba(40, 35, 61, 0.16)',
+                flexShrink: 0,
+              }}
+            >
+              <Sparkles size={19} />
+            </span>
+
+            <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.1 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <span
+                  style={{
+                    fontFamily: 'Manrope, Inter, sans-serif',
+                    fontSize: '1.3rem',
+                    fontWeight: 800,
+                    letterSpacing: '-0.02em',
+                    color: 'var(--text)',
+                  }}
+                >
+                  NovaCart
+                </span>
+                <span
+                  style={{
+                    fontSize: '0.64rem',
+                    fontWeight: 800,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.06em',
+                    background: 'var(--tertiary)',
+                    color: 'var(--tertiary-text)',
+                    padding: '0.14rem 0.5rem',
+                    borderRadius: '999px',
+                  }}
+                >
+                  Studio
+                </span>
+              </div>
+              <span style={{ fontSize: '0.72rem', color: 'var(--muted)', fontWeight: 500 }}>
+                Curated AI Storefront
+              </span>
+            </div>
+          </Link>
+
+          {/* Center: Scroll-Activated Search Bar + Navigation Pill */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '0.65rem',
+              flex: 1,
+              minWidth: 0,
+            }}
+          >
+            <form
+              onSubmit={handleNavSearchSubmit}
+              aria-hidden={!isScrolled}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                background: 'var(--surface)',
+                border: isScrolled ? '1px solid var(--border)' : '0px solid transparent',
+                borderRadius: '999px',
+                padding: isScrolled ? '0.32rem 0.42rem 0.32rem 0.85rem' : '0px',
+                boxShadow: isScrolled ? '0 3px 12px rgba(40, 35, 61, 0.05)' : 'none',
+                maxWidth: isScrolled ? '340px' : '0px',
+                width: isScrolled ? '100%' : '0px',
+                opacity: isScrolled ? 1 : 0,
+                transform: isScrolled ? 'translateY(0) scale(1)' : 'translateY(-6px) scale(0.96)',
+                overflow: 'hidden',
+                pointerEvents: isScrolled ? 'auto' : 'none',
+                transition:
+                  'max-width 0.28s cubic-bezier(0.22, 1, 0.36, 1), width 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, transform 0.24s ease',
+              }}
+            >
+              <Search size={15} color="var(--secondary-text)" style={{ flexShrink: 0 }} />
               <input
+                ref={navSearchInputRef}
                 type="text"
-                value={aiPrompt}
-                onChange={(e) => setAiPrompt(e.target.value)}
-                placeholder="Ask anything — e.g. wireless headphones under ₹3,000 or build a desk setup"
+                tabIndex={isScrolled ? 0 : -1}
+                value={navSearch}
+                onChange={(e) => setNavSearch(e.target.value)}
+                placeholder="Search catalog... (press /)"
+                aria-label="Search catalog"
                 style={{
                   border: 'none',
                   background: 'transparent',
                   outline: 'none',
                   width: '100%',
-                  fontSize: '0.92rem',
+                  fontSize: '0.84rem',
                   color: 'var(--text)',
                 }}
               />
-              {aiPrompt && (
+              {navSearch && (
                 <button
                   type="button"
-                  onClick={() => setAiPrompt('')}
-                  aria-label="Clear prompt"
+                  onClick={handleClearNavSearch}
+                  aria-label="Clear search"
                   style={{
                     background: 'transparent',
                     border: 'none',
                     color: 'var(--muted)',
                     cursor: 'pointer',
                     display: 'inline-flex',
+                    padding: '0.15rem',
                   }}
                 >
-                  <X size={16} />
+                  <X size={14} />
                 </button>
               )}
-            </div>
-
-            <input
-              ref={heroFileInputRef}
-              type="file"
-              accept="image/*"
-              onChange={handleHeroPhotoSearch}
-              style={{ display: 'none' }}
-            />
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => heroFileInputRef.current?.click()}
-              disabled={aiLoading || aiScanning}
-              title="Search by photo"
-              aria-label="Search by photo"
-              style={{ padding: '0.72rem 0.85rem', flexShrink: 0 }}
-            >
-              <Camera size={17} />
-            </button>
-
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={aiLoading || aiScanning || !aiPrompt.trim()}
-              style={{ padding: '0.72rem 1.2rem', flexShrink: 0 }}
-            >
-              <span>{aiLoading || aiScanning ? 'Thinking...' : 'Ask NovaCart'}</span>
-              <ArrowRight size={15} />
-            </button>
-          </form>
-
-          {/* Quick-Ask Prompt Chips */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem', marginTop: '1rem' }}>
-            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text)' }}>Try asking:</span>
-            {QUICK_PROMPTS.map((prompt) => (
               <button
-                key={prompt}
-                type="button"
-                disabled={aiLoading || aiScanning}
-                onClick={() => askHeroAssistant(prompt)}
+                type="submit"
+                tabIndex={isScrolled ? 0 : -1}
                 style={{
-                  background: 'var(--surface)',
-                  border: '1px solid var(--border)',
+                  background: 'var(--secondary)',
+                  color: 'var(--secondary-text)',
+                  border: 'none',
                   borderRadius: '999px',
-                  padding: '0.35rem 0.85rem',
-                  fontSize: '0.78rem',
-                  fontWeight: 600,
-                  color: 'var(--text)',
+                  padding: '0.3rem 0.72rem',
+                  fontSize: '0.76rem',
+                  fontWeight: 700,
                   cursor: 'pointer',
-                  boxShadow: '0 2px 6px rgba(40,35,61,0.04)',
+                  flexShrink: 0,
                 }}
               >
-                {prompt}
+                Go
               </button>
-            ))}
-          </div>
+            </form>
 
-          {/* Inline AI Response Card */}
-          {(aiLoading || aiScanning || aiResponse) && (
-            <div
+            {/* Primary Navigation Pill */}
+            <nav
+              aria-label="Primary Navigation"
               style={{
-                marginTop: '1.35rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.25rem',
                 background: 'var(--surface)',
                 border: '1px solid var(--border)',
-                borderRadius: '18px',
-                padding: '1.25rem',
-                boxShadow: '0 10px 28px rgba(40, 35, 61, 0.08)',
+                borderRadius: '999px',
+                padding: '0.26rem',
+                boxShadow: '0 2px 10px rgba(40, 35, 61, 0.04)',
+                flexShrink: 0,
               }}
             >
-              <div
+              <NavLink to="/" end style={pillLinkStyle}>
+                Catalog
+              </NavLink>
+
+              {user && (
+                <NavLink to="/orders" style={pillLinkStyle}>
+                  <Package size={15} />
+                  <span>My Orders</span>
+                </NavLink>
+              )}
+
+              {isAdmin && (
+                <NavLink to="/admin" style={pillLinkStyle}>
+                  <ShieldCheck size={15} />
+                  <span>Admin</span>
+                </NavLink>
+              )}
+            </nav>
+          </div>
+
+          {/* Right: Cart Summary Pill + Profile & Settings */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexShrink: 0 }}>
+            <Link
+              to="/cart"
+              aria-label="Shopping Cart"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.48rem',
+                background: 'var(--surface)',
+                border: '1px solid var(--border)',
+                borderRadius: '999px',
+                padding: '0.46rem 0.9rem',
+                color: 'var(--text)',
+                fontWeight: 700,
+                fontSize: '0.85rem',
+                boxShadow: '0 2px 8px rgba(40, 35, 61, 0.04)',
+              }}
+            >
+              <ShoppingBag size={16} color="var(--secondary-text)" />
+              <span>Cart</span>
+              <span
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: '0.75rem',
-                  paddingBottom: '0.75rem',
-                  marginBottom: '0.85rem',
-                  borderBottom: '1px solid var(--border)',
+                  background: totalItems > 0 ? 'var(--primary)' : 'var(--secondary)',
+                  color: totalItems > 0 ? '#FFFFFF' : 'var(--secondary-text)',
+                  borderRadius: '999px',
+                  padding: '0.08rem 0.5rem',
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                {totalItems}
+              </span>
+              {subtotal > 0 && (
+                <span
+                  style={{
+                    fontSize: '0.78rem',
+                    color: 'var(--muted)',
+                    fontWeight: 600,
+                    borderLeft: '1px solid var(--border)',
+                    paddingLeft: '0.48rem',
+                  }}
+                >
+                  ₹{Number(subtotal).toLocaleString('en-IN')}
+                </span>
+              )}
+            </Link>
+
+            {user ? (
+              <div ref={dropdownRef} style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  onClick={() => setProfileOpen((prev) => !prev)}
+                  aria-expanded={profileOpen}
+                  aria-haspopup="menu"
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.52rem',
+                    background: 'var(--surface)',
+                    border: '1px solid var(--border)',
+                    borderRadius: '999px',
+                    padding: '0.3rem 0.72rem 0.3rem 0.36rem',
+                    cursor: 'pointer',
+                    boxShadow: '0 2px 8px rgba(40, 35, 61, 0.05)',
+                  }}
+                >
                   <span
                     style={{
-                      width: '28px',
-                      height: '28px',
-                      borderRadius: '8px',
-                      background: 'var(--secondary)',
+                      width: '32px',
+                      height: '32px',
+                      borderRadius: '999px',
+                      background: 'linear-gradient(135deg, var(--secondary) 0%, var(--accent) 100%)',
                       color: 'var(--secondary-text)',
+                      fontFamily: 'Manrope, Inter, sans-serif',
+                      fontWeight: 800,
+                      fontSize: '0.8rem',
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
                     }}
                   >
-                    <Sparkles size={15} />
+                    {initials}
                   </span>
-                  <strong style={{ fontSize: '0.9rem', color: 'var(--text)' }}>
-                    NovaCart AI Assistant
-                  </strong>
-                  {aiResponse?.query && (
-                    <span style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
-                      · “{aiResponse.query}”
-                    </span>
-                  )}
-                </div>
-
-                {!aiLoading && !aiScanning && (
-                  <button
-                    type="button"
-                    onClick={() => setAiResponse(null)}
-                    aria-label="Close AI answer"
+                  <span
                     style={{
-                      background: 'var(--bg)',
-                      border: '1px solid var(--border)',
-                      borderRadius: '8px',
-                      padding: '0.28rem 0.6rem',
-                      fontSize: '0.75rem',
-                      fontWeight: 600,
-                      color: 'var(--muted)',
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '0.25rem',
+                      fontSize: '0.85rem',
+                      fontWeight: 700,
+                      color: 'var(--text)',
+                      maxWidth: '105px',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
                     }}
                   >
-                    <X size={13} />
-                    <span>Dismiss</span>
-                  </button>
-                )}
-              </div>
+                    {user.name?.split(' ')[0] || 'Profile'}
+                  </span>
+                  <ChevronDown
+                    size={15}
+                    color="var(--muted)"
+                    style={{
+                      transform: profileOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                      transition: 'transform 0.16s ease',
+                    }}
+                  />
+                </button>
 
-              {aiLoading || aiScanning ? (
-                <p style={{ fontSize: '0.92rem', color: 'var(--muted)', fontWeight: 500 }}>
-                  {aiScanning
-                    ? 'Analyzing your image to match catalog products...'
-                    : 'Searching the curated catalog and comparing options...'}
-                </p>
-              ) : (
-                <>
-                  <p style={{ fontSize: '0.94rem', color: 'var(--text)', lineHeight: 1.6 }}>
-                    {aiResponse.reply}
-                  </p>
-
-                  {(() => {
-                    const recommendedList =
-                      aiResponse.comparison?.products?.length > 0
-                        ? aiResponse.comparison.products
-                        : aiResponse.products || [];
-
-                    if (recommendedList.length === 0) return null;
-
-                    return (
-                      <div
-                        style={{
-                          marginTop: '1rem',
-                          display: 'grid',
-                          gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
-                          gap: '0.85rem',
-                        }}
-                      >
-                        {recommendedList.slice(0, 4).map((item) => {
-                          const isItemAdded = addedId === item._id;
-                          return (
-                            <div
-                              key={item._id}
-                              style={{
-                                border: '1px solid var(--border)',
-                                borderRadius: '14px',
-                                padding: '0.75rem',
-                                background: 'var(--bg)',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                justifyContent: 'space-between',
-                                gap: '0.55rem',
-                              }}
-                            >
-                              <Link
-                                to={`/products/${item._id}`}
-                                style={{ display: 'flex', gap: '0.65rem', alignItems: 'center' }}
-                              >
-                                <img
-                                  src={resolveProductImage(item.imageUrl)}
-                                  alt={item.name}
-                                  onError={(e) => {
-                                    e.currentTarget.onerror = null;
-                                    e.currentTarget.src = FALLBACK_IMG;
-                                  }}
-                                  style={{
-                                    width: '54px',
-                                    height: '54px',
-                                    borderRadius: '10px',
-                                    objectFit: 'cover',
-                                    background: 'var(--secondary)',
-                                    flexShrink: 0,
-                                  }}
-                                />
-                                <div style={{ minWidth: 0 }}>
-                                  <div
-                                    style={{
-                                      fontWeight: 700,
-                                      fontSize: '0.85rem',
-                                      color: 'var(--text)',
-                                      lineHeight: 1.25,
-                                      display: '-webkit-box',
-                                      WebkitLineClamp: 2,
-                                      WebkitBoxOrient: 'vertical',
-                                      overflow: 'hidden',
-                                    }}
-                                  >
-                                    {item.name}
-                                  </div>
-                                  <div
-                                    style={{
-                                      fontFamily: 'Manrope, Inter, sans-serif',
-                                      fontWeight: 800,
-                                      fontSize: '0.9rem',
-                                      color: 'var(--text)',
-                                      marginTop: '0.2rem',
-                                    }}
-                                  >
-                                    ₹{Number(item.price).toLocaleString('en-IN')}
-                                  </div>
-                                </div>
-                              </Link>
-
-                              <button
-                                type="button"
-                                className="btn btn-primary btn-sm"
-                                style={{ width: '100%' }}
-                                disabled={item.stock <= 0}
-                                onClick={() => handleAddToCart(item)}
-                              >
-                                {isItemAdded ? <Check size={14} /> : <ShoppingCart size={14} />}
-                                <span>
-                                  {item.stock <= 0
-                                    ? 'Sold Out'
-                                    : isItemAdded
-                                      ? 'Added to Cart'
-                                      : 'Add to Cart'}
-                                </span>
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()}
-
-                  {aiResponse.bundle?.items?.length > 1 && (
-                    <div style={{ marginTop: '0.95rem' }}>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => handleAddHeroBundle(aiResponse.bundle)}
-                      >
-                        <PackagePlus size={15} />
-                        <span>
-                          {addedId === 'bundle'
-                            ? 'Entire Bundle Added!'
-                            : `Add Entire Bundle (₹${Number(
-                                aiResponse.bundle.totalPrice
-                              ).toLocaleString('en-IN')})`}
-                        </span>
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* 2. Season Flash Sales & Limited Deals Section */}
-      {!loading && flashDeals.length > 0 && (
-        <section
-          style={{
-            marginBottom: '2rem',
-            borderRadius: '24px',
-            border: '1px solid var(--border)',
-            background: 'linear-gradient(135deg, var(--accent) 0%, var(--surface) 60%, var(--secondary) 100%)',
-            padding: '1.75rem',
-            boxShadow: 'var(--shadow)',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'flex-end',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: '0.85rem',
-              marginBottom: '1.35rem',
-            }}
-          >
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem' }}>
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.35rem',
-                    background: 'var(--surface)',
-                    color: 'var(--accent-text)',
-                    border: '1px solid var(--border)',
-                    borderRadius: '999px',
-                    padding: '0.24rem 0.72rem',
-                    fontSize: '0.74rem',
-                    fontWeight: 800,
-                  }}
-                >
-                  <Tag size={13} />
-                  <span>SEASON SALE</span>
-                </span>
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '0.3rem',
-                    fontFamily: 'JetBrains Mono, monospace',
-                    fontSize: '0.75rem',
-                    fontWeight: 700,
-                    color: 'var(--text)',
-                    background: 'rgba(255,255,255,0.7)',
-                    borderRadius: '999px',
-                    padding: '0.22rem 0.65rem',
-                  }}
-                >
-                  <Clock size={12} />
-                  <span>Ends Tonight · Up to 30% Off</span>
-                </span>
-              </div>
-              <h2 style={{ fontSize: '1.5rem' }}>Flash Deals & Limited Drops</h2>
-            </div>
-
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => jumpToCatalog('all', 'price_asc')}
-            >
-              <span>Shop all deals</span>
-              <ArrowRight size={14} />
-            </button>
-          </div>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))',
-              gap: '1rem',
-            }}
-          >
-            {flashDeals.map((deal) => {
-              const isAdded = addedId === deal._id;
-              return (
-                <div
-                  key={deal._id}
-                  className="card"
-                  style={{
-                    padding: '1rem',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.7rem',
-                    borderRadius: '18px',
-                  }}
-                >
-                  <Link
-                    to={`/products/${deal._id}`}
-                    style={{ position: 'relative', display: 'block', borderRadius: '12px', overflow: 'hidden' }}
+                {profileOpen && (
+                  <div
+                    role="menu"
+                    style={{
+                      position: 'absolute',
+                      right: 0,
+                      top: 'calc(100% + 0.55rem)',
+                      width: '264px',
+                      background: 'var(--surface)',
+                      border: '1px solid var(--border)',
+                      borderRadius: '18px',
+                      boxShadow: '0 16px 38px rgba(40, 35, 61, 0.14)',
+                      padding: '0.65rem',
+                      zIndex: 60,
+                    }}
                   >
-                    <img
-                      src={resolveProductImage(deal.imageUrl)}
-                      alt={deal.name}
-                      onError={(e) => {
-                        e.currentTarget.onerror = null;
-                        e.currentTarget.src = FALLBACK_IMG;
-                      }}
-                      style={{
-                        width: '100%',
-                        height: '155px',
-                        objectFit: 'cover',
-                        background: 'var(--secondary)',
-                        display: 'block',
-                      }}
-                    />
-                    <span
-                      style={{
-                        position: 'absolute',
-                        top: '0.6rem',
-                        left: '0.6rem',
-                        background: 'var(--accent)',
-                        color: 'var(--accent-text)',
-                        border: '1px solid var(--border)',
-                        borderRadius: '999px',
-                        padding: '0.18rem 0.6rem',
-                        fontSize: '0.72rem',
-                        fontWeight: 800,
-                      }}
-                    >
-                      -{deal.discountPct}% OFF
-                    </span>
-                  </Link>
-
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--muted)' }}>
-                      {deal.category}
-                    </span>
-                    <Link
-                      to={`/products/${deal._id}`}
-                      style={{
-                        fontWeight: 700,
-                        fontSize: '0.95rem',
-                        color: 'var(--text)',
-                        marginTop: '0.15rem',
-                        lineHeight: 1.3,
-                      }}
-                    >
-                      {deal.name}
-                    </Link>
-
+                    {/* Profile Header Card */}
                     <div
                       style={{
-                        display: 'flex',
-                        alignItems: 'baseline',
-                        gap: '0.5rem',
-                        marginTop: '0.55rem',
+                        padding: '0.7rem 0.75rem',
+                        borderRadius: '12px',
+                        background: 'var(--bg)',
+                        border: '1px solid var(--border)',
+                        marginBottom: '0.5rem',
                       }}
                     >
-                      <span
+                      <div
                         style={{
-                          fontFamily: 'Manrope, Inter, sans-serif',
-                          fontWeight: 800,
-                          fontSize: '1.08rem',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.4rem',
+                        }}
+                      >
+                        <strong style={{ fontSize: '0.9rem', color: 'var(--text)' }}>
+                          {user.name}
+                        </strong>
+                        <span
+                          style={{
+                            fontSize: '0.65rem',
+                            fontWeight: 800,
+                            textTransform: 'uppercase',
+                            padding: '0.12rem 0.45rem',
+                            borderRadius: '999px',
+                            background: isAdmin ? 'var(--accent)' : 'var(--secondary)',
+                            color: isAdmin ? 'var(--accent-text)' : 'var(--secondary-text)',
+                          }}
+                        >
+                          {isAdmin ? 'Admin' : 'Member'}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '0.78rem',
+                          color: 'var(--muted)',
+                          marginTop: '0.18rem',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {user.email}
+                      </div>
+                    </div>
+
+                    {/* Profile & Settings Actions */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
+                      <Link
+                        to="/orders"
+                        role="menuitem"
+                        onClick={() => setProfileOpen(false)}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.6rem',
+                          padding: '0.55rem 0.75rem',
+                          borderRadius: '10px',
+                          fontSize: '0.85rem',
+                          fontWeight: 600,
                           color: 'var(--text)',
                         }}
                       >
-                        ₹{Number(deal.price).toLocaleString('en-IN')}
-                      </span>
-                      <span
-                        style={{
-                          fontSize: '0.8rem',
-                          color: 'var(--muted)',
-                          textDecoration: 'line-through',
-                        }}
-                      >
-                        ₹{deal.mrp.toLocaleString('en-IN')}
-                      </span>
-                    </div>
+                        <Package size={16} color="var(--secondary-text)" />
+                        <span>Orders & Tracking</span>
+                      </Link>
 
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      style={{ width: '100%', marginTop: '0.8rem' }}
-                      onClick={() => handleAddToCart(deal)}
-                    >
-                      {isAdded ? <Check size={14} /> : <ShoppingCart size={14} />}
-                      <span>{isAdded ? 'Added to Cart' : 'Grab Deal'}</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* 3. Trending Now Spotlight Section */}
-      {!loading && trendingPicks.length > 0 && (
-        <section style={{ marginBottom: '2.25rem' }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'flex-end',
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: '0.75rem',
-              marginBottom: '1.15rem',
-            }}
-          >
-            <div>
-              <div
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '0.4rem',
-                  fontSize: '0.8rem',
-                  fontWeight: 800,
-                  color: 'var(--tertiary-text)',
-                  background: 'var(--tertiary)',
-                  padding: '0.22rem 0.7rem',
-                  borderRadius: '999px',
-                  marginBottom: '0.35rem',
-                }}
-              >
-                <TrendingUp size={14} />
-                <span>Trending This Week</span>
-              </div>
-              <h2 style={{ fontSize: '1.5rem' }}>Most-loved community picks</h2>
-            </div>
-
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => askHeroAssistant('What are the top trending products right now?')}
-            >
-              <Sparkles size={14} />
-              <span>Ask AI why these trend</span>
-            </button>
-          </div>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(255px, 1fr))',
-              gap: '1rem',
-            }}
-          >
-            {trendingPicks.map((item, idx) => {
-              const isAdded = addedId === item._id;
-              return (
-                <div
-                  key={item._id}
-                  className="card"
-                  style={{
-                    padding: '1rem',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.9rem',
-                    borderRadius: '18px',
-                  }}
-                >
-                  <div style={{ position: 'relative', flexShrink: 0 }}>
-                    <Link to={`/products/${item._id}`}>
-                      <img
-                        src={resolveProductImage(item.imageUrl)}
-                        alt={item.name}
-                        onError={(e) => {
-                          e.currentTarget.onerror = null;
-                          e.currentTarget.src = FALLBACK_IMG;
-                        }}
-                        style={{
-                          width: '74px',
-                          height: '74px',
-                          borderRadius: '14px',
-                          objectFit: 'cover',
-                          background: 'var(--secondary)',
-                        }}
-                      />
-                    </Link>
-                    <span
-                      style={{
-                        position: 'absolute',
-                        top: '-6px',
-                        left: '-6px',
-                        width: '24px',
-                        height: '24px',
-                        borderRadius: '999px',
-                        background: 'var(--primary)',
-                        color: '#FFFFFF',
-                        fontFamily: 'JetBrains Mono, monospace',
-                        fontSize: '0.72rem',
-                        fontWeight: 800,
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        boxShadow: '0 3px 8px rgba(40,35,61,0.18)',
-                      }}
-                    >
-                      #{idx + 1}
-                    </span>
-                  </div>
-
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.35rem',
-                        fontSize: '0.72rem',
-                        color: 'var(--muted)',
-                        fontWeight: 600,
-                      }}
-                    >
-                      <Star size={12} fill="currentColor" color="var(--warning)" />
-                      <span>
-                        4.{9 - (idx % 3)} · {item.category}
-                      </span>
-                    </div>
-
-                    <Link
-                      to={`/products/${item._id}`}
-                      style={{
-                        display: 'block',
-                        fontWeight: 700,
-                        fontSize: '0.92rem',
-                        color: 'var(--text)',
-                        marginTop: '0.15rem',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {item.name}
-                    </Link>
-
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '0.5rem',
-                        marginTop: '0.45rem',
-                      }}
-                    >
-                      <span
-                        style={{
-                          fontFamily: 'Manrope, Inter, sans-serif',
-                          fontWeight: 800,
-                          fontSize: '0.95rem',
-                        }}
-                      >
-                        ₹{Number(item.price).toLocaleString('en-IN')}
-                      </span>
+                      {isAdmin && (
+                        <Link
+                          to="/admin"
+                          role="menuitem"
+                          onClick={() => setProfileOpen(false)}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.6rem',
+                            padding: '0.55rem 0.75rem',
+                            borderRadius: '10px',
+                            fontSize: '0.85rem',
+                            fontWeight: 600,
+                            color: 'var(--text)',
+                          }}
+                        >
+                          <ShieldCheck size={16} color="var(--tertiary-text)" />
+                          <span>Admin Dashboard</span>
+                        </Link>
+                      )}
 
                       <button
                         type="button"
-                        onClick={() => handleAddToCart(item)}
+                        role="menuitem"
+                        onClick={() => {
+                          setProfileOpen(false);
+                          setSettingsOpen(true);
+                        }}
                         style={{
-                          background: isAdded ? 'var(--tertiary)' : 'var(--secondary)',
-                          color: isAdded ? 'var(--tertiary-text)' : 'var(--secondary-text)',
-                          border: 'none',
-                          borderRadius: '999px',
-                          padding: '0.26rem 0.68rem',
-                          fontSize: '0.75rem',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          display: 'inline-flex',
+                          display: 'flex',
                           alignItems: 'center',
-                          gap: '0.25rem',
+                          gap: '0.6rem',
+                          padding: '0.55rem 0.75rem',
+                          borderRadius: '10px',
+                          fontSize: '0.85rem',
+                          fontWeight: 600,
+                          color: 'var(--text)',
+                          background: 'transparent',
+                          border: 'none',
+                          width: '100%',
+                          textAlign: 'left',
+                          cursor: 'pointer',
                         }}
                       >
-                        {isAdded ? <Check size={12} /> : <ShoppingCart size={12} />}
-                        <span>{isAdded ? 'Added' : 'Add'}</span>
+                        <Settings size={16} color="var(--secondary-text)" />
+                        <span>Profile & Settings</span>
+                      </button>
+
+                      <div
+                        style={{
+                          height: '1px',
+                          background: 'var(--border)',
+                          margin: '0.35rem 0',
+                        }}
+                      />
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={handleLogout}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.6rem',
+                          padding: '0.55rem 0.75rem',
+                          borderRadius: '10px',
+                          fontSize: '0.85rem',
+                          fontWeight: 700,
+                          color: 'var(--danger)',
+                          background: 'transparent',
+                          border: 'none',
+                          width: '100%',
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <LogOut size={16} />
+                        <span>Sign Out</span>
                       </button>
                     </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
+                )}
+              </div>
+            ) : (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <Link to="/login" className="btn btn-secondary btn-sm">
+                  Login
+                </Link>
+                <Link to="/register" className="btn btn-primary btn-sm">
+                  Register
+                </Link>
+              </div>
+            )}
 
-      {/* 4. Department, Catalog Filter & Sort Bar */}
-      <div
-        ref={catalogSectionRef}
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '0.75rem',
-          background: 'var(--surface)',
-          border: '1px solid var(--border)',
-          borderRadius: '16px',
-          padding: '0.75rem',
-          marginBottom: '1.75rem',
-          boxShadow: 'var(--shadow)',
-        }}
-      >
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
-          {featuredPills.map((cat) => (
             <button
-              key={cat}
               type="button"
-              className={`category-pill ${category === cat ? 'active' : ''}`}
-              onClick={() => setCategory(cat)}
+              onClick={() => setMobileOpen((prev) => !prev)}
+              aria-label="Toggle Menu"
+              className="btn btn-secondary btn-sm"
+              style={{ display: 'none' }}
             >
-              {cat === 'all' ? 'All Departments' : cat}
+              {mobileOpen ? <X size={17} /> : <Menu size={17} />}
             </button>
-          ))}
+          </div>
         </div>
+      </header>
 
+      {/* Profile & Settings Modal */}
+      {settingsOpen && user && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Profile and Settings"
+          onClick={() => setSettingsOpen(false)}
           style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 80,
+            background: 'rgba(40, 35, 61, 0.35)',
+            backdropFilter: 'blur(4px)',
             display: 'flex',
-            flexWrap: 'wrap',
-            gap: '0.6rem',
-            flex: '1 1 auto',
-            justifyContent: 'flex-end',
             alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
           }}
         >
-          <div className="search-wrap" style={{ minWidth: '210px' }}>
-            <Search size={15} />
-            <input
-              className="input"
-              style={{ paddingTop: '0.48rem', paddingBottom: '0.48rem', fontSize: '0.84rem' }}
-              placeholder="Filter catalog..."
-              value={catalogSearch}
-              onChange={(e) => setCatalogSearch(e.target.value)}
-            />
-          </div>
-
-          <select
-            className="select"
-            style={{ width: 'auto', minWidth: '175px', padding: '0.5rem 0.85rem', fontSize: '0.84rem' }}
-            value={category}
-            onChange={(e) => setCategory(e.target.value)}
-            aria-label="Filter by category"
-          >
-            <option value="all">All Categories ({categories.length})</option>
-            {categories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
-              </option>
-            ))}
-          </select>
-
-          <select
-            className="select"
-            style={{ width: 'auto', minWidth: '165px', padding: '0.5rem 0.85rem', fontSize: '0.84rem' }}
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-            aria-label="Sort products"
-          >
-            <option value="newest">Sort: Newest</option>
-            <option value="price_asc">Price: Low to High</option>
-            <option value="price_desc">Price: High to Low</option>
-            <option value="name_asc">Name: A to Z</option>
-          </select>
-        </div>
-      </div>
-
-      {/* 5. Main Catalog Header */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'flex-end',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: '0.75rem',
-          marginBottom: '1.25rem',
-        }}
-      >
-        <div>
           <div
+            className="card"
+            onClick={(e) => e.stopPropagation()}
             style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '0.4rem',
-              fontSize: '0.82rem',
-              fontWeight: 700,
-              color: 'var(--secondary-text)',
-              marginBottom: '0.2rem',
+              width: '100%',
+              maxWidth: '460px',
+              padding: '1.75rem',
+              borderRadius: '22px',
+              boxShadow: '0 20px 50px rgba(40, 35, 61, 0.2)',
             }}
           >
-            <Flame size={15} />
-            <span>Full Curated Catalog</span>
-          </div>
-          <h2 style={{ fontSize: '1.55rem' }}>Explore all essentials</h2>
-        </div>
-
-        {(category !== 'all' || catalogSearch.trim() !== '') && (
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => {
-              setCategory('all');
-              setCatalogSearch('');
-              setSort('newest');
-              if (searchParams.has('search')) setSearchParams({});
-            }}
-          >
-            Reset filters
-          </button>
-        )}
-      </div>
-
-      <Alert message={error} />
-
-      {/* Product Grid */}
-      {loading ? (
-        <div className="card" style={{ textAlign: 'center', padding: '3rem 1.5rem' }}>
-          <p style={{ fontWeight: 600, color: 'var(--text)' }}>
-            {wakingServer
-              ? 'Waking up the store server (takes ~25s on first visit)...'
-              : 'Loading curated catalog...'}
-          </p>
-        </div>
-      ) : products.length === 0 ? (
-        <div className="card" style={{ textAlign: 'center', padding: '2.5rem 1.5rem' }}>
-          <p style={{ color: 'var(--muted)' }}>No products match your search criteria.</p>
-        </div>
-      ) : (
-        <div className="product-grid">
-          {products.map((product) => {
-            const isAdded = addedId === product._id;
-
-            return (
-              <div key={product._id} className="product-card">
-                <Link to={`/products/${product._id}`} style={{ position: 'relative', display: 'block' }}>
-                  <img
-                    src={resolveProductImage(product.imageUrl)}
-                    alt={product.name}
-                    onError={(e) => {
-                      e.currentTarget.onerror = null;
-                      e.currentTarget.src = FALLBACK_IMG;
-                    }}
-                    className="product-img"
-                  />
-                  <span
-                    className="product-category"
-                    style={{
-                      position: 'absolute',
-                      top: '0.75rem',
-                      left: '0.75rem',
-                      background: 'rgba(255, 255, 255, 0.94)',
-                      boxShadow: '0 2px 8px rgba(40,35,61,0.08)',
-                    }}
-                  >
-                    {product.category}
-                  </span>
-                </Link>
-
-                <div className="product-body">
-                  <Link to={`/products/${product._id}`} className="product-title">
-                    {product.name}
-                  </Link>
-
-                  {product.description && (
-                    <p
-                      style={{
-                        fontSize: '0.82rem',
-                        color: 'var(--muted)',
-                        display: '-webkit-box',
-                        WebkitLineClamp: 2,
-                        WebkitBoxOrient: 'vertical',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      {product.description}
-                    </p>
-                  )}
-
-                  {product.stock === 0 ? (
-                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--danger)' }}>
-                      Out of stock
-                    </div>
-                  ) : product.stock <= 10 ? (
-                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--warning)' }}>
-                      Only {product.stock} left
-                    </div>
-                  ) : null}
-
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '0.5rem',
-                      marginTop: 'auto',
-                      paddingTop: '0.65rem',
-                      borderTop: '1px solid var(--border)',
-                    }}
-                  >
-                    <div className="product-price" style={{ paddingTop: 0, marginTop: 0 }}>
-                      ₹{Number(product.price).toLocaleString('en-IN')}
-                    </div>
-
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={product.stock === 0}
-                      onClick={() => handleAddToCart(product)}
-                    >
-                      {isAdded ? <Check size={15} /> : <ShoppingCart size={15} />}
-                      <span>{product.stock === 0 ? 'Sold Out' : isAdded ? 'Added' : 'Add'}</span>
-                    </button>
-                  </div>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: '1.25rem',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <span
+                  style={{
+                    width: '36px',
+                    height: '36px',
+                    borderRadius: '10px',
+                    background: 'var(--secondary)',
+                    color: 'var(--secondary-text)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <User size={18} />
+                </span>
+                <div>
+                  <h2 style={{ fontSize: '1.2rem' }}>Profile & Settings</h2>
+                  <p style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
+                    Account details & shopping preferences
+                  </p>
                 </div>
               </div>
-            );
-          })}
-        </div>
-      )}
 
-      {/* 6. Budget Finds Section */}
-      {!loading && budgetPicks.length > 0 && (
-        <section
-          style={{
-            marginTop: '3.25rem',
-            borderRadius: '24px',
-            border: '1px solid var(--border)',
-            background: 'var(--surface-hover)',
-            padding: '1.75rem',
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'flex-end',
-              flexWrap: 'wrap',
-              gap: '0.75rem',
-              marginBottom: '1.25rem',
-            }}
-          >
-            <div>
-              <div
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                aria-label="Close settings"
                 style={{
+                  background: 'var(--bg)',
+                  border: '1px solid var(--border)',
+                  borderRadius: '10px',
+                  width: '32px',
+                  height: '32px',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '0.4rem',
-                  fontSize: '0.82rem',
-                  fontWeight: 700,
-                  color: 'var(--secondary-text)',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  color: 'var(--text)',
                 }}
               >
-                <BadgeIndianRupee size={15} />
-                <span>Budget finds</span>
-              </div>
-              <h2 style={{ fontSize: '1.45rem', marginTop: '0.2rem' }}>Top-rated under ₹1,200</h2>
+                <X size={16} />
+              </button>
             </div>
 
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => jumpToCatalog('all', 'price_asc')}
+            {/* Account Summary */}
+            <div
+              style={{
+                background: 'var(--bg)',
+                border: '1px solid var(--border)',
+                borderRadius: '14px',
+                padding: '0.95rem 1rem',
+                marginBottom: '1.25rem',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '0.85rem',
+              }}
             >
-              <span>Sort lowest price</span>
-              <ArrowRight size={14} />
-            </button>
-          </div>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))',
-              gap: '1rem',
-            }}
-          >
-            {budgetPicks.map((item) => (
-              <div
-                key={item._id}
-                className="card"
-                style={{ display: 'flex', alignItems: 'flex-start', gap: '0.9rem', padding: '1.1rem' }}
+              <span
+                style={{
+                  width: '44px',
+                  height: '44px',
+                  borderRadius: '999px',
+                  background: 'linear-gradient(135deg, var(--secondary) 0%, var(--accent) 100%)',
+                  color: 'var(--secondary-text)',
+                  fontFamily: 'Manrope, Inter, sans-serif',
+                  fontWeight: 800,
+                  fontSize: '0.95rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
               >
-                <img
-                  src={resolveProductImage(item.imageUrl)}
-                  alt={item.name}
-                  onError={(e) => {
-                    e.currentTarget.onerror = null;
-                    e.currentTarget.src = FALLBACK_IMG;
-                  }}
-                  style={{
-                    width: '60px',
-                    height: '60px',
-                    borderRadius: '12px',
-                    objectFit: 'cover',
-                    background: 'var(--secondary)',
-                    flexShrink: 0,
-                  }}
-                />
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
-                    <Link
-                      to={`/products/${item._id}`}
-                      style={{
-                        fontWeight: 700,
-                        fontSize: '0.92rem',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {item.name}
-                    </Link>
-                    <span
-                      style={{
-                        background: 'var(--tertiary)',
-                        color: 'var(--tertiary-text)',
-                        borderRadius: '999px',
-                        padding: '0.12rem 0.55rem',
-                        fontSize: '0.75rem',
-                        fontWeight: 700,
-                        flexShrink: 0,
-                      }}
-                    >
-                      ₹{Number(item.price).toLocaleString('en-IN')}
-                    </span>
-                  </div>
-                  <p style={{ fontSize: '0.8rem', color: 'var(--muted)', marginTop: '0.25rem' }}>
-                    {item.category}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => handleAddToCart(item)}
+                {initials}
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 700, fontSize: '0.95rem', color: 'var(--text)' }}>
+                  {user.name}
+                </div>
+                <div style={{ fontSize: '0.82rem', color: 'var(--muted)' }}>{user.email}</div>
+              </div>
+            </div>
+
+            {/* Preferences Form */}
+            <form onSubmit={handleSavePrefs}>
+              <div
+                style={{
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.05em',
+                  color: 'var(--muted)',
+                  marginBottom: '0.65rem',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                }}
+              >
+                <Bell size={13} />
+                <span>Storefront & AI Preferences</span>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.65rem',
+                  marginBottom: '1.35rem',
+                }}
+              >
+                {[
+                  {
+                    key: 'shippingNudges',
+                    title: 'Free-shipping threshold reminders',
+                    desc: 'Show progress toward the ₹500 free-delivery unlock.',
+                  },
+                  {
+                    key: 'aiSuggestions',
+                    title: 'Personalized AI bundle picks',
+                    desc: 'Tailor hero quick-prompts using your active cart items.',
+                  },
+                  {
+                    key: 'orderUpdates',
+                    title: 'Order dispatch status alerts',
+                    desc: 'Highlight shipment updates on your Orders dashboard.',
+                  },
+                ].map((item) => (
+                  <label
+                    key={item.key}
                     style={{
-                      marginTop: '0.55rem',
-                      background: 'transparent',
-                      border: 'none',
-                      padding: 0,
-                      color: 'var(--secondary-text)',
-                      fontSize: '0.8rem',
-                      fontWeight: 700,
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      justifyContent: 'space-between',
+                      gap: '0.75rem',
+                      padding: '0.7rem 0.85rem',
+                      borderRadius: '12px',
+                      border: '1px solid var(--border)',
+                      background: 'var(--surface)',
                       cursor: 'pointer',
                     }}
                   >
-                    + Add to cart
-                  </button>
-                </div>
+                    <div>
+                      <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text)' }}>
+                        {item.title}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '0.75rem',
+                          color: 'var(--muted)',
+                          marginTop: '0.15rem',
+                        }}
+                      >
+                        {item.desc}
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(prefs[item.key])}
+                      onChange={(e) =>
+                        setPrefs((prev) => ({ ...prev, [item.key]: e.target.checked }))
+                      }
+                      style={{
+                        marginTop: '0.2rem',
+                        accentColor: 'var(--primary)',
+                        width: '16px',
+                        height: '16px',
+                      }}
+                    />
+                  </label>
+                ))}
               </div>
-            ))}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.55rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setSettingsOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary btn-sm">
+                  {prefsSaved ? <Check size={15} /> : null}
+                  <span>{prefsSaved ? 'Saved!' : 'Save Preferences'}</span>
+                </button>
+              </div>
+            </form>
           </div>
-        </section>
+        </div>
       )}
-
-      {/* 7. 3-Column Feature Strip */}
-      <section
-        className="card"
-        style={{
-          marginTop: '2.25rem',
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-          gap: '1.5rem',
-          padding: '1.5rem',
-        }}
-      >
-        <div style={{ display: 'flex', gap: '0.85rem' }}>
-          <span
-            style={{
-              width: '42px',
-              height: '42px',
-              borderRadius: '12px',
-              background: 'var(--secondary)',
-              color: 'var(--secondary-text)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}
-          >
-            <SearchCheck size={20} />
-          </span>
-          <div>
-            <h3 style={{ fontSize: '0.95rem', fontWeight: 700 }}>Curated catalog</h3>
-            <p style={{ fontSize: '0.82rem', color: 'var(--muted)', marginTop: '0.2rem' }}>
-              100 verified essentials across 25 categories ready to dispatch.
-            </p>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', gap: '0.85rem' }}>
-          <span
-            style={{
-              width: '42px',
-              height: '42px',
-              borderRadius: '12px',
-              background: 'var(--accent)',
-              color: 'var(--accent-text)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}
-          >
-            <MessageSquare size={20} />
-          </span>
-          <div>
-            <h3 style={{ fontSize: '0.95rem', fontWeight: 700 }}>Ask in plain language</h3>
-            <p style={{ fontSize: '0.82rem', color: 'var(--muted)', marginTop: '0.2rem' }}>
-              Describe your budget and priorities naturally in the AI assistant.
-            </p>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', gap: '0.85rem' }}>
-          <span
-            style={{
-              width: '42px',
-              height: '42px',
-              borderRadius: '12px',
-              background: 'var(--tertiary)',
-              color: 'var(--tertiary-text)',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}
-          >
-            <Scale size={20} />
-          </span>
-          <div>
-            <h3 style={{ fontSize: '0.95rem', fontWeight: 700 }}>Compare with confidence</h3>
-            <p style={{ fontSize: '0.82rem', color: 'var(--muted)', marginTop: '0.2rem' }}>
-              Compare options side by side and add items directly to your cart.
-            </p>
-          </div>
-        </div>
-      </section>
-    </div>
+    </>
   );
 }

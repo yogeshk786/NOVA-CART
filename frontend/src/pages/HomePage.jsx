@@ -24,7 +24,7 @@ import { useCart } from '../context/CartContext';
 import { detectProductKeywords } from '../utils/visualSearch';
 import Alert from '../components/common/Alert';
 
-const QUICK_PROMPTS = [
+const DEFAULT_QUICK_PROMPTS = [
   'Best headphones under ₹3,000',
   'Desk setup essentials',
   'Travel backpacks & bags',
@@ -64,12 +64,39 @@ export default function HomePage() {
 
   const { items: cartItems, addToCart } = useCart();
 
+  // Tailor hero quick-prompts using active cart items if enabled in Navbar Settings
+  const quickPrompts = useMemo(() => {
+    let aiSuggestionsEnabled = true;
+    try {
+      const saved = localStorage.getItem('novacart_ui_prefs');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (typeof parsed.aiSuggestions === 'boolean') {
+          aiSuggestionsEnabled = parsed.aiSuggestions;
+        }
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+
+    if (aiSuggestionsEnabled && cartItems.length > 0) {
+      const leadItem = cartItems[0].name;
+      return [
+        `Best accessories to pair with ${leadItem}`,
+        ...DEFAULT_QUICK_PROMPTS.slice(0, 2),
+      ];
+    }
+    return DEFAULT_QUICK_PROMPTS;
+  }, [cartItems]);
+
   // Sync URL ?search= parameter from Navbar scroll search bar
   useEffect(() => {
-    const urlQuery = searchParams.get('search');
-    if (urlQuery !== null && urlQuery !== catalogSearch) {
+    const urlQuery = searchParams.get('search') || '';
+    if (urlQuery !== catalogSearch) {
       setCatalogSearch(urlQuery);
-      catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (urlQuery) {
+        catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     }
   }, [searchParams]);
 
@@ -412,7 +439,7 @@ export default function HomePage() {
           {/* Quick-Ask Prompt Chips */}
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem', marginTop: '1rem' }}>
             <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text)' }}>Try asking:</span>
-            {QUICK_PROMPTS.map((prompt) => (
+            {quickPrompts.map((prompt) => (
               <button
                 key={prompt}
                 type="button"
@@ -458,7 +485,7 @@ export default function HomePage() {
                   borderBottom: '1px solid var(--border)',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                   <span
                     style={{
                       width: '28px',
@@ -476,6 +503,34 @@ export default function HomePage() {
                   <strong style={{ fontSize: '0.9rem', color: 'var(--text)' }}>
                     NovaCart AI Assistant
                   </strong>
+                  {aiResponse?.comparison?.products?.length > 1 && (
+                    <span
+                      style={{
+                        background: 'var(--tertiary)',
+                        color: 'var(--tertiary-text)',
+                        borderRadius: '999px',
+                        padding: '0.12rem 0.55rem',
+                        fontSize: '0.7rem',
+                        fontWeight: 800,
+                      }}
+                    >
+                      Side-by-Side Comparison
+                    </span>
+                  )}
+                  {aiResponse?.bundle?.items?.length > 1 && (
+                    <span
+                      style={{
+                        background: 'var(--accent)',
+                        color: 'var(--accent-text)',
+                        borderRadius: '999px',
+                        padding: '0.12rem 0.55rem',
+                        fontSize: '0.7rem',
+                        fontWeight: 800,
+                      }}
+                    >
+                      Curated Bundle
+                    </span>
+                  )}
                   {aiResponse?.query && (
                     <span style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
                       · “{aiResponse.query}”
@@ -626,7 +681,26 @@ export default function HomePage() {
                   })()}
 
                   {aiResponse.bundle?.items?.length > 1 && (
-                    <div style={{ marginTop: '0.95rem' }}>
+                    <div
+                      style={{
+                        marginTop: '0.95rem',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: '0.65rem',
+                        paddingTop: '0.8rem',
+                        borderTop: '1px solid var(--border)',
+                      }}
+                    >
+                      {typeof aiResponse.bundle.remainingBudget === 'number' &&
+                        aiResponse.bundle.remainingBudget >= 0 && (
+                          <span style={{ fontSize: '0.8rem', color: 'var(--muted)', fontWeight: 600 }}>
+                            Fits your budget with ₹
+                            {aiResponse.bundle.remainingBudget.toLocaleString('en-IN')} to spare
+                          </span>
+                        )}
+
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
