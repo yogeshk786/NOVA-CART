@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   Sparkles,
   Search,
@@ -42,10 +42,11 @@ function resolveProductImage(url) {
 }
 
 export default function HomePage() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [products, setProducts] = useState([]);
   const [allCatalogProducts, setAllCatalogProducts] = useState([]);
   const [categories, setCategories] = useState([]);
-  const [catalogSearch, setCatalogSearch] = useState('');
+  const [catalogSearch, setCatalogSearch] = useState(() => searchParams.get('search') || '');
   const [category, setCategory] = useState('all');
   const [sort, setSort] = useState('newest');
   const [loading, setLoading] = useState(true);
@@ -62,6 +63,28 @@ export default function HomePage() {
   const catalogSectionRef = useRef(null);
 
   const { items: cartItems, addToCart } = useCart();
+
+  // Sync URL ?search= parameter from Navbar scroll search bar
+  useEffect(() => {
+    const urlQuery = searchParams.get('search');
+    if (urlQuery !== null && urlQuery !== catalogSearch) {
+      setCatalogSearch(urlQuery);
+      catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [searchParams]);
+
+  // Listen for direct navbar search events when already on '/'
+  useEffect(() => {
+    function handleNavSearchEvent(e) {
+      const nextQuery = e.detail?.query ?? '';
+      setCatalogSearch(nextQuery);
+      if (nextQuery) {
+        catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+    window.addEventListener('novacart:catalog-search', handleNavSearchEvent);
+    return () => window.removeEventListener('novacart:catalog-search', handleNavSearchEvent);
+  }, []);
 
   // Fetch filtered catalog products
   useEffect(() => {
@@ -111,7 +134,7 @@ export default function HomePage() {
 
   const featuredPills = useMemo(() => ['all', ...categories.slice(0, 4)], [categories]);
 
-  // Curated Sales & Flash Deals (items with compareAtPrice/discount or high-stock value picks)
+  // Curated Sales & Flash Deals
   const flashDeals = useMemo(() => {
     const inStock = sourcePool.filter((p) => p.stock > 0);
     const discounted = inStock.filter(
@@ -122,13 +145,14 @@ export default function HomePage() {
     return pool.slice(0, 4).map((item, idx) => {
       const price = Number(item.price);
       const explicitMrp = Number(item.compareAtPrice || item.originalPrice || 0);
-      const mrp = explicitMrp > price ? explicitMrp : Math.round((price * (1.2 + idx * 0.05)) / 10) * 10;
+      const mrp =
+        explicitMrp > price ? explicitMrp : Math.round((price * (1.2 + idx * 0.05)) / 10) * 10;
       const discountPct = Math.max(10, Math.round(((mrp - price) / mrp) * 100));
       return { ...item, mrp, discountPct };
     });
   }, [sourcePool]);
 
-  // Trending Now Picks (distinct slice of popular in-stock items)
+  // Trending Now Picks
   const trendingPicks = useMemo(() => {
     const dealIds = new Set(flashDeals.map((d) => d._id));
     const inStock = sourcePool.filter((p) => p.stock > 0);
@@ -937,7 +961,9 @@ export default function HomePage() {
                       }}
                     >
                       <Star size={12} fill="currentColor" color="var(--warning)" />
-                      <span>4.{9 - (idx % 3)} · {item.category}</span>
+                      <span>
+                        4.{9 - (idx % 3)} · {item.category}
+                      </span>
                     </div>
 
                     <Link
@@ -1122,6 +1148,7 @@ export default function HomePage() {
               setCategory('all');
               setCatalogSearch('');
               setSort('newest');
+              if (searchParams.has('search')) setSearchParams({});
             }}
           >
             Reset filters
