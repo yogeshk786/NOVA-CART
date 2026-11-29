@@ -25,9 +25,9 @@ import { detectProductKeywords } from '../utils/visualSearch';
 import Alert from '../components/common/Alert';
 
 const DEFAULT_QUICK_PROMPTS = [
-  'Best headphones under ₹3,000',
-  'Desk setup essentials',
-  'Travel backpacks & bags',
+  'Summer linen shirts under ₹2,000',
+  'Festive ethnic kurtas & sarees',
+  'Everyday casual outfits',
 ];
 
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '');
@@ -53,6 +53,9 @@ export default function HomePage() {
   const [wakingServer, setWakingServer] = useState(false);
   const [error, setError] = useState('');
   const [addedId, setAddedId] = useState(null);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  );
 
   // Inline Hero AI Assistant State
   const [aiPrompt, setAiPrompt] = useState('');
@@ -63,6 +66,15 @@ export default function HomePage() {
   const catalogSectionRef = useRef(null);
 
   const { items: cartItems, addToCart } = useCart();
+
+  // Track mobile screen width for responsive inline layouts
+  useEffect(() => {
+    function handleResize() {
+      setIsMobile(window.innerWidth < 640);
+    }
+    window.addEventListener('resize', handleResize, { passive: true });
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
 
   // Tailor hero quick-prompts using active cart items if enabled in Navbar Settings
   const quickPrompts = useMemo(() => {
@@ -82,7 +94,7 @@ export default function HomePage() {
     if (aiSuggestionsEnabled && cartItems.length > 0) {
       const leadItem = cartItems[0].name;
       return [
-        `Best accessories to pair with ${leadItem}`,
+        `Best pieces to pair with ${leadItem}`,
         ...DEFAULT_QUICK_PROMPTS.slice(0, 2),
       ];
     }
@@ -159,7 +171,7 @@ export default function HomePage() {
 
   const sourcePool = allCatalogProducts.length > 0 ? allCatalogProducts : products;
 
-  const featuredPills = useMemo(() => ['all', ...categories.slice(0, 4)], [categories]);
+  const featuredPills = useMemo(() => ['all', ...categories.slice(0, 6)], [categories]);
 
   // Curated Sales & Flash Deals
   const flashDeals = useMemo(() => {
@@ -294,11 +306,11 @@ export default function HomePage() {
         style={{
           position: 'relative',
           overflow: 'hidden',
-          borderRadius: '24px',
+          borderRadius: isMobile ? '20px' : '24px',
           border: '1px solid var(--border)',
           background: 'linear-gradient(135deg, var(--secondary) 0%, var(--accent) 100%)',
-          padding: '2.5rem 2rem',
-          marginBottom: '1.75rem',
+          padding: isMobile ? '1.35rem 1rem' : '2.5rem 2rem',
+          marginBottom: isMobile ? '1.35rem' : '1.75rem',
           boxShadow: 'var(--shadow)',
         }}
       >
@@ -311,40 +323,55 @@ export default function HomePage() {
               background: 'var(--surface)',
               border: '1px solid var(--border)',
               borderRadius: '999px',
-              padding: '0.35rem 0.85rem',
-              fontSize: '0.76rem',
+              padding: '0.32rem 0.8rem',
+              fontSize: '0.74rem',
               fontWeight: 700,
               color: 'var(--secondary-text)',
-              marginBottom: '1rem',
+              marginBottom: '0.85rem',
             }}
           >
             <Sparkles size={14} />
             <span>AI-powered NovaCart shopping</span>
           </div>
 
-          <h1 style={{ fontSize: 'clamp(2rem, 4vw, 2.85rem)', lineHeight: 1.15, marginBottom: '0.85rem' }}>
+          <h1
+            style={{
+              fontSize: isMobile ? '1.65rem' : 'clamp(2rem, 4vw, 2.85rem)',
+              lineHeight: 1.15,
+              marginBottom: '0.75rem',
+            }}
+          >
             Find the right product, faster.
           </h1>
-          <p style={{ fontSize: '1rem', color: 'var(--text)', opacity: 0.85, maxWidth: '620px', lineHeight: 1.6 }}>
+          <p
+            style={{
+              fontSize: isMobile ? '0.9rem' : '1rem',
+              color: 'var(--text)',
+              opacity: 0.85,
+              maxWidth: '620px',
+              lineHeight: 1.55,
+            }}
+          >
             Tell NovaCart what you need. Your AI shopping assistant compares picks, specs, and prices
             across our curated catalog right here before you buy.
           </p>
 
-          {/* Inline Hero Prompt Form */}
+          {/* Inline Hero Prompt Form (Stacked on Phones, Inline on Desktop) */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               askHeroAssistant(aiPrompt);
             }}
             style={{
-              marginTop: '1.5rem',
+              marginTop: isMobile ? '1.15rem' : '1.5rem',
               background: 'var(--surface)',
               border: '1px solid var(--border)',
               borderRadius: '16px',
               padding: '0.45rem',
               boxShadow: 'var(--shadow)',
               display: 'flex',
-              alignItems: 'center',
+              flexDirection: isMobile ? 'column' : 'row',
+              alignItems: isMobile ? 'stretch' : 'center',
               gap: '0.5rem',
             }}
           >
@@ -353,16 +380,16 @@ export default function HomePage() {
                 flex: 1,
                 display: 'flex',
                 alignItems: 'center',
-                gap: '0.65rem',
+                gap: '0.6rem',
                 background: 'var(--bg)',
                 borderRadius: '12px',
-                padding: '0.55rem 0.85rem',
+                padding: '0.52rem 0.8rem',
               }}
             >
               <span
                 style={{
-                  width: '32px',
-                  height: '32px',
+                  width: '30px',
+                  height: '30px',
                   borderRadius: '8px',
                   background: 'var(--secondary)',
                   color: 'var(--secondary-text)',
@@ -372,19 +399,23 @@ export default function HomePage() {
                   flexShrink: 0,
                 }}
               >
-                <Sparkles size={16} />
+                <Sparkles size={15} />
               </span>
               <input
                 type="text"
                 value={aiPrompt}
                 onChange={(e) => setAiPrompt(e.target.value)}
-                placeholder="Ask anything — e.g. wireless headphones under ₹3,000 or build a desk setup"
+                placeholder={
+                  isMobile
+                    ? 'Ask NovaCart — e.g. linen shirts under ₹2,000'
+                    : 'Ask anything — e.g. linen shirts under ₹2,000 or festive ethnic outfits'
+                }
                 style={{
                   border: 'none',
                   background: 'transparent',
                   outline: 'none',
                   width: '100%',
-                  fontSize: '0.92rem',
+                  fontSize: '16px',
                   color: 'var(--text)',
                 }}
               />
@@ -406,39 +437,50 @@ export default function HomePage() {
               )}
             </div>
 
-            <input
-              ref={heroFileInputRef}
-              type="file"
-              accept="image/*"
-              onChange={handleHeroPhotoSearch}
-              style={{ display: 'none' }}
-            />
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => heroFileInputRef.current?.click()}
-              disabled={aiLoading || aiScanning}
-              title="Search by photo"
-              aria-label="Search by photo"
-              style={{ padding: '0.72rem 0.85rem', flexShrink: 0 }}
-            >
-              <Camera size={17} />
-            </button>
+            <div style={{ display: 'flex', gap: '0.45rem' }}>
+              <input
+                ref={heroFileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleHeroPhotoSearch}
+                style={{ display: 'none' }}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => heroFileInputRef.current?.click()}
+                disabled={aiLoading || aiScanning}
+                title="Search by photo"
+                aria-label="Search by photo"
+                style={{
+                  padding: '0.68rem 0.85rem',
+                  flexShrink: 0,
+                  justifyContent: 'center',
+                }}
+              >
+                <Camera size={17} />
+                {isMobile && <span style={{ fontSize: '0.82rem' }}>Photo</span>}
+              </button>
 
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={aiLoading || aiScanning || !aiPrompt.trim()}
-              style={{ padding: '0.72rem 1.2rem', flexShrink: 0 }}
-            >
-              <span>{aiLoading || aiScanning ? 'Thinking...' : 'Ask NovaCart'}</span>
-              <ArrowRight size={15} />
-            </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={aiLoading || aiScanning || !aiPrompt.trim()}
+                style={{
+                  padding: '0.68rem 1.15rem',
+                  flex: isMobile ? 1 : '0 0 auto',
+                  justifyContent: 'center',
+                }}
+              >
+                <span>{aiLoading || aiScanning ? 'Thinking...' : 'Ask NovaCart'}</span>
+                <ArrowRight size={15} />
+              </button>
+            </div>
           </form>
 
           {/* Quick-Ask Prompt Chips */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem', marginTop: '1rem' }}>
-            <span style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text)' }}>Try asking:</span>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.45rem', marginTop: '0.9rem' }}>
+            <span style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--text)' }}>Try asking:</span>
             {quickPrompts.map((prompt) => (
               <button
                 key={prompt}
@@ -449,8 +491,8 @@ export default function HomePage() {
                   background: 'var(--surface)',
                   border: '1px solid var(--border)',
                   borderRadius: '999px',
-                  padding: '0.35rem 0.85rem',
-                  fontSize: '0.78rem',
+                  padding: '0.32rem 0.78rem',
+                  fontSize: '0.76rem',
                   fontWeight: 600,
                   color: 'var(--text)',
                   cursor: 'pointer',
@@ -466,11 +508,11 @@ export default function HomePage() {
           {(aiLoading || aiScanning || aiResponse) && (
             <div
               style={{
-                marginTop: '1.35rem',
+                marginTop: '1.2rem',
                 background: 'var(--surface)',
                 border: '1px solid var(--border)',
                 borderRadius: '18px',
-                padding: '1.25rem',
+                padding: isMobile ? '1rem' : '1.25rem',
                 boxShadow: '0 10px 28px rgba(40, 35, 61, 0.08)',
               }}
             >
@@ -479,17 +521,17 @@ export default function HomePage() {
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'space-between',
-                  gap: '0.75rem',
-                  paddingBottom: '0.75rem',
-                  marginBottom: '0.85rem',
+                  gap: '0.65rem',
+                  paddingBottom: '0.7rem',
+                  marginBottom: '0.8rem',
                   borderBottom: '1px solid var(--border)',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
                   <span
                     style={{
-                      width: '28px',
-                      height: '28px',
+                      width: '26px',
+                      height: '26px',
                       borderRadius: '8px',
                       background: 'var(--secondary)',
                       color: 'var(--secondary-text)',
@@ -498,9 +540,9 @@ export default function HomePage() {
                       justifyContent: 'center',
                     }}
                   >
-                    <Sparkles size={15} />
+                    <Sparkles size={14} />
                   </span>
-                  <strong style={{ fontSize: '0.9rem', color: 'var(--text)' }}>
+                  <strong style={{ fontSize: '0.88rem', color: 'var(--text)' }}>
                     NovaCart AI Assistant
                   </strong>
                   {aiResponse?.comparison?.products?.length > 1 && (
@@ -510,7 +552,7 @@ export default function HomePage() {
                         color: 'var(--tertiary-text)',
                         borderRadius: '999px',
                         padding: '0.12rem 0.55rem',
-                        fontSize: '0.7rem',
+                        fontSize: '0.68rem',
                         fontWeight: 800,
                       }}
                     >
@@ -524,7 +566,7 @@ export default function HomePage() {
                         color: 'var(--accent-text)',
                         borderRadius: '999px',
                         padding: '0.12rem 0.55rem',
-                        fontSize: '0.7rem',
+                        fontSize: '0.68rem',
                         fontWeight: 800,
                       }}
                     >
@@ -532,7 +574,7 @@ export default function HomePage() {
                     </span>
                   )}
                   {aiResponse?.query && (
-                    <span style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                    <span style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>
                       · “{aiResponse.query}”
                     </span>
                   )}
@@ -547,14 +589,15 @@ export default function HomePage() {
                       background: 'var(--bg)',
                       border: '1px solid var(--border)',
                       borderRadius: '8px',
-                      padding: '0.28rem 0.6rem',
-                      fontSize: '0.75rem',
+                      padding: '0.26rem 0.55rem',
+                      fontSize: '0.74rem',
                       fontWeight: 600,
                       color: 'var(--muted)',
                       cursor: 'pointer',
                       display: 'inline-flex',
                       alignItems: 'center',
                       gap: '0.25rem',
+                      flexShrink: 0,
                     }}
                   >
                     <X size={13} />
@@ -564,14 +607,14 @@ export default function HomePage() {
               </div>
 
               {aiLoading || aiScanning ? (
-                <p style={{ fontSize: '0.92rem', color: 'var(--muted)', fontWeight: 500 }}>
+                <p style={{ fontSize: '0.9rem', color: 'var(--muted)', fontWeight: 500 }}>
                   {aiScanning
                     ? 'Analyzing your image to match catalog products...'
                     : 'Searching the curated catalog and comparing options...'}
                 </p>
               ) : (
                 <>
-                  <p style={{ fontSize: '0.94rem', color: 'var(--text)', lineHeight: 1.6 }}>
+                  <p style={{ fontSize: '0.92rem', color: 'var(--text)', lineHeight: 1.6 }}>
                     {aiResponse.reply}
                   </p>
 
@@ -586,10 +629,12 @@ export default function HomePage() {
                     return (
                       <div
                         style={{
-                          marginTop: '1rem',
+                          marginTop: '0.95rem',
                           display: 'grid',
-                          gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
-                          gap: '0.85rem',
+                          gridTemplateColumns: isMobile
+                            ? '1fr'
+                            : 'repeat(auto-fill, minmax(210px, 1fr))',
+                          gap: '0.75rem',
                         }}
                       >
                         {recommendedList.slice(0, 4).map((item) => {
@@ -600,7 +645,7 @@ export default function HomePage() {
                               style={{
                                 border: '1px solid var(--border)',
                                 borderRadius: '14px',
-                                padding: '0.75rem',
+                                padding: '0.72rem',
                                 background: 'var(--bg)',
                                 display: 'flex',
                                 flexDirection: 'column',
@@ -704,6 +749,7 @@ export default function HomePage() {
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
+                        style={{ width: isMobile ? '100%' : 'auto' }}
                         onClick={() => handleAddHeroBundle(aiResponse.bundle)}
                       >
                         <PackagePlus size={15} />
@@ -728,11 +774,11 @@ export default function HomePage() {
       {!loading && flashDeals.length > 0 && (
         <section
           style={{
-            marginBottom: '2rem',
-            borderRadius: '24px',
+            marginBottom: isMobile ? '1.5rem' : '2rem',
+            borderRadius: isMobile ? '20px' : '24px',
             border: '1px solid var(--border)',
             background: 'linear-gradient(135deg, var(--accent) 0%, var(--surface) 60%, var(--secondary) 100%)',
-            padding: '1.75rem',
+            padding: isMobile ? '1.15rem 0.95rem' : '1.75rem',
             boxShadow: 'var(--shadow)',
           }}
         >
@@ -742,12 +788,12 @@ export default function HomePage() {
               alignItems: 'flex-end',
               justifyContent: 'space-between',
               flexWrap: 'wrap',
-              gap: '0.85rem',
-              marginBottom: '1.35rem',
+              gap: '0.75rem',
+              marginBottom: '1.15rem',
             }}
           >
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.3rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.45rem', marginBottom: '0.3rem' }}>
                 <span
                   style={{
                     display: 'inline-flex',
@@ -757,12 +803,12 @@ export default function HomePage() {
                     color: 'var(--accent-text)',
                     border: '1px solid var(--border)',
                     borderRadius: '999px',
-                    padding: '0.24rem 0.72rem',
-                    fontSize: '0.74rem',
+                    padding: '0.22rem 0.68rem',
+                    fontSize: '0.72rem',
                     fontWeight: 800,
                   }}
                 >
-                  <Tag size={13} />
+                  <Tag size={12} />
                   <span>SEASON SALE</span>
                 </span>
                 <span
@@ -771,19 +817,19 @@ export default function HomePage() {
                     alignItems: 'center',
                     gap: '0.3rem',
                     fontFamily: 'JetBrains Mono, monospace',
-                    fontSize: '0.75rem',
+                    fontSize: '0.72rem',
                     fontWeight: 700,
                     color: 'var(--text)',
-                    background: 'rgba(255,255,255,0.7)',
+                    background: 'rgba(255,255,255,0.75)',
                     borderRadius: '999px',
-                    padding: '0.22rem 0.65rem',
+                    padding: '0.2rem 0.6rem',
                   }}
                 >
                   <Clock size={12} />
                   <span>Ends Tonight · Up to 30% Off</span>
                 </span>
               </div>
-              <h2 style={{ fontSize: '1.5rem' }}>Flash Deals & Limited Drops</h2>
+              <h2 style={{ fontSize: isMobile ? '1.25rem' : '1.5rem' }}>Flash Deals & Limited Drops</h2>
             </div>
 
             <button
@@ -799,8 +845,10 @@ export default function HomePage() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(235px, 1fr))',
-              gap: '1rem',
+              gridTemplateColumns: isMobile
+                ? 'repeat(2, minmax(0, 1fr))'
+                : 'repeat(auto-fit, minmax(235px, 1fr))',
+              gap: isMobile ? '0.65rem' : '1rem',
             }}
           >
             {flashDeals.map((deal) => {
@@ -810,16 +858,17 @@ export default function HomePage() {
                   key={deal._id}
                   className="card"
                   style={{
-                    padding: '1rem',
+                    padding: isMobile ? '0.68rem' : '1rem',
                     display: 'flex',
                     flexDirection: 'column',
-                    gap: '0.7rem',
-                    borderRadius: '18px',
+                    gap: isMobile ? '0.5rem' : '0.7rem',
+                    borderRadius: isMobile ? '14px' : '18px',
+                    minWidth: 0,
                   }}
                 >
                   <Link
                     to={`/products/${deal._id}`}
-                    style={{ position: 'relative', display: 'block', borderRadius: '12px', overflow: 'hidden' }}
+                    style={{ position: 'relative', display: 'block', borderRadius: '10px', overflow: 'hidden' }}
                   >
                     <img
                       src={resolveProductImage(deal.imageUrl)}
@@ -830,7 +879,7 @@ export default function HomePage() {
                       }}
                       style={{
                         width: '100%',
-                        height: '155px',
+                        height: isMobile ? '125px' : '155px',
                         objectFit: 'cover',
                         background: 'var(--secondary)',
                         display: 'block',
@@ -839,14 +888,14 @@ export default function HomePage() {
                     <span
                       style={{
                         position: 'absolute',
-                        top: '0.6rem',
-                        left: '0.6rem',
+                        top: '0.45rem',
+                        left: '0.45rem',
                         background: 'var(--accent)',
                         color: 'var(--accent-text)',
                         border: '1px solid var(--border)',
                         borderRadius: '999px',
-                        padding: '0.18rem 0.6rem',
-                        fontSize: '0.72rem',
+                        padding: '0.15rem 0.5rem',
+                        fontSize: '0.66rem',
                         fontWeight: 800,
                       }}
                     >
@@ -854,18 +903,22 @@ export default function HomePage() {
                     </span>
                   </Link>
 
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
-                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--muted)' }}>
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                    <span style={{ fontSize: '0.68rem', fontWeight: 700, color: 'var(--muted)' }}>
                       {deal.category}
                     </span>
                     <Link
                       to={`/products/${deal._id}`}
                       style={{
                         fontWeight: 700,
-                        fontSize: '0.95rem',
+                        fontSize: isMobile ? '0.84rem' : '0.95rem',
                         color: 'var(--text)',
-                        marginTop: '0.15rem',
-                        lineHeight: 1.3,
+                        marginTop: '0.12rem',
+                        lineHeight: 1.28,
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
                       }}
                     >
                       {deal.name}
@@ -875,15 +928,16 @@ export default function HomePage() {
                       style={{
                         display: 'flex',
                         alignItems: 'baseline',
-                        gap: '0.5rem',
-                        marginTop: '0.55rem',
+                        flexWrap: 'wrap',
+                        gap: '0.4rem',
+                        marginTop: '0.45rem',
                       }}
                     >
                       <span
                         style={{
                           fontFamily: 'Manrope, Inter, sans-serif',
                           fontWeight: 800,
-                          fontSize: '1.08rem',
+                          fontSize: isMobile ? '0.96rem' : '1.08rem',
                           color: 'var(--text)',
                         }}
                       >
@@ -891,7 +945,7 @@ export default function HomePage() {
                       </span>
                       <span
                         style={{
-                          fontSize: '0.8rem',
+                          fontSize: '0.75rem',
                           color: 'var(--muted)',
                           textDecoration: 'line-through',
                         }}
@@ -903,11 +957,11 @@ export default function HomePage() {
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
-                      style={{ width: '100%', marginTop: '0.8rem' }}
+                      style={{ width: '100%', marginTop: 'auto', paddingTop: '0.45rem', paddingBottom: '0.45rem' }}
                       onClick={() => handleAddToCart(deal)}
                     >
                       {isAdded ? <Check size={14} /> : <ShoppingCart size={14} />}
-                      <span>{isAdded ? 'Added to Cart' : 'Grab Deal'}</span>
+                      <span>{isAdded ? 'Added' : 'Grab Deal'}</span>
                     </button>
                   </div>
                 </div>
@@ -919,7 +973,7 @@ export default function HomePage() {
 
       {/* 3. Trending Now Spotlight Section */}
       {!loading && trendingPicks.length > 0 && (
-        <section style={{ marginBottom: '2.25rem' }}>
+        <section style={{ marginBottom: isMobile ? '1.75rem' : '2.25rem' }}>
           <div
             style={{
               display: 'flex',
@@ -927,7 +981,7 @@ export default function HomePage() {
               justifyContent: 'space-between',
               flexWrap: 'wrap',
               gap: '0.75rem',
-              marginBottom: '1.15rem',
+              marginBottom: '1rem',
             }}
           >
             <div>
@@ -936,25 +990,25 @@ export default function HomePage() {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '0.4rem',
-                  fontSize: '0.8rem',
+                  fontSize: '0.76rem',
                   fontWeight: 800,
                   color: 'var(--tertiary-text)',
                   background: 'var(--tertiary)',
-                  padding: '0.22rem 0.7rem',
+                  padding: '0.2rem 0.68rem',
                   borderRadius: '999px',
-                  marginBottom: '0.35rem',
+                  marginBottom: '0.3rem',
                 }}
               >
-                <TrendingUp size={14} />
+                <TrendingUp size={13} />
                 <span>Trending This Week</span>
               </div>
-              <h2 style={{ fontSize: '1.5rem' }}>Most-loved community picks</h2>
+              <h2 style={{ fontSize: isMobile ? '1.25rem' : '1.5rem' }}>Most-loved community picks</h2>
             </div>
 
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => askHeroAssistant('What are the top trending products right now?')}
+              onClick={() => askHeroAssistant('What are the top trending apparel products right now?')}
             >
               <Sparkles size={14} />
               <span>Ask AI why these trend</span>
@@ -964,8 +1018,8 @@ export default function HomePage() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(255px, 1fr))',
-              gap: '1rem',
+              gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(255px, 1fr))',
+              gap: isMobile ? '0.7rem' : '1rem',
             }}
           >
             {trendingPicks.map((item, idx) => {
@@ -975,11 +1029,11 @@ export default function HomePage() {
                   key={item._id}
                   className="card"
                   style={{
-                    padding: '1rem',
+                    padding: isMobile ? '0.8rem' : '1rem',
                     display: 'flex',
                     alignItems: 'center',
-                    gap: '0.9rem',
-                    borderRadius: '18px',
+                    gap: '0.85rem',
+                    borderRadius: '16px',
                   }}
                 >
                   <div style={{ position: 'relative', flexShrink: 0 }}>
@@ -992,9 +1046,9 @@ export default function HomePage() {
                           e.currentTarget.src = FALLBACK_IMG;
                         }}
                         style={{
-                          width: '74px',
-                          height: '74px',
-                          borderRadius: '14px',
+                          width: isMobile ? '66px' : '74px',
+                          height: isMobile ? '66px' : '74px',
+                          borderRadius: '12px',
                           objectFit: 'cover',
                           background: 'var(--secondary)',
                         }}
@@ -1005,13 +1059,13 @@ export default function HomePage() {
                         position: 'absolute',
                         top: '-6px',
                         left: '-6px',
-                        width: '24px',
-                        height: '24px',
+                        width: '22px',
+                        height: '22px',
                         borderRadius: '999px',
                         background: 'var(--primary)',
-                        color: '#FFFFFF',
+                        color: 'var(--primary-text)',
                         fontFamily: 'JetBrains Mono, monospace',
-                        fontSize: '0.72rem',
+                        fontSize: '0.7rem',
                         fontWeight: 800,
                         display: 'inline-flex',
                         alignItems: 'center',
@@ -1029,7 +1083,7 @@ export default function HomePage() {
                         display: 'flex',
                         alignItems: 'center',
                         gap: '0.35rem',
-                        fontSize: '0.72rem',
+                        fontSize: '0.7rem',
                         color: 'var(--muted)',
                         fontWeight: 600,
                       }}
@@ -1045,9 +1099,9 @@ export default function HomePage() {
                       style={{
                         display: 'block',
                         fontWeight: 700,
-                        fontSize: '0.92rem',
+                        fontSize: '0.9rem',
                         color: 'var(--text)',
-                        marginTop: '0.15rem',
+                        marginTop: '0.12rem',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
@@ -1062,14 +1116,14 @@ export default function HomePage() {
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: '0.5rem',
-                        marginTop: '0.45rem',
+                        marginTop: '0.42rem',
                       }}
                     >
                       <span
                         style={{
                           fontFamily: 'Manrope, Inter, sans-serif',
                           fontWeight: 800,
-                          fontSize: '0.95rem',
+                          fontSize: '0.94rem',
                         }}
                       >
                         ₹{Number(item.price).toLocaleString('en-IN')}
@@ -1109,19 +1163,29 @@ export default function HomePage() {
         ref={catalogSectionRef}
         style={{
           display: 'flex',
+          flexDirection: isMobile ? 'column' : 'row',
           flexWrap: 'wrap',
-          alignItems: 'center',
+          alignItems: isMobile ? 'stretch' : 'center',
           justifyContent: 'space-between',
-          gap: '0.75rem',
+          gap: '0.65rem',
           background: 'var(--surface)',
           border: '1px solid var(--border)',
           borderRadius: '16px',
-          padding: '0.75rem',
-          marginBottom: '1.75rem',
+          padding: isMobile ? '0.65rem' : '0.75rem',
+          marginBottom: '1.5rem',
           boxShadow: 'var(--shadow)',
         }}
       >
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: isMobile ? 'nowrap' : 'wrap',
+            overflowX: isMobile ? 'auto' : 'visible',
+            WebkitOverflowScrolling: 'touch',
+            gap: '0.42rem',
+            paddingBottom: isMobile ? '0.2rem' : 0,
+          }}
+        >
           {featuredPills.map((cat) => (
             <button
               key={cat}
@@ -1136,19 +1200,17 @@ export default function HomePage() {
 
         <div
           style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: '0.6rem',
-            flex: '1 1 auto',
-            justifyContent: 'flex-end',
+            display: 'grid',
+            gridTemplateColumns: isMobile ? '1fr 1fr' : 'auto auto auto',
+            gap: '0.55rem',
             alignItems: 'center',
           }}
         >
-          <div className="search-wrap" style={{ minWidth: '210px' }}>
+          <div className="search-wrap" style={{ gridColumn: isMobile ? '1 / -1' : 'auto', minWidth: isMobile ? 0 : '210px' }}>
             <Search size={15} />
             <input
               className="input"
-              style={{ paddingTop: '0.48rem', paddingBottom: '0.48rem', fontSize: '0.84rem' }}
+              style={{ paddingTop: '0.48rem', paddingBottom: '0.48rem', fontSize: '16px' }}
               placeholder="Filter catalog..."
               value={catalogSearch}
               onChange={(e) => setCatalogSearch(e.target.value)}
@@ -1157,12 +1219,12 @@ export default function HomePage() {
 
           <select
             className="select"
-            style={{ width: 'auto', minWidth: '175px', padding: '0.5rem 0.85rem', fontSize: '0.84rem' }}
+            style={{ width: '100%', padding: '0.5rem 0.7rem', fontSize: '16px' }}
             value={category}
             onChange={(e) => setCategory(e.target.value)}
             aria-label="Filter by category"
           >
-            <option value="all">All Categories ({categories.length})</option>
+            <option value="all">All ({categories.length})</option>
             {categories.map((cat) => (
               <option key={cat} value={cat}>
                 {cat}
@@ -1172,15 +1234,15 @@ export default function HomePage() {
 
           <select
             className="select"
-            style={{ width: 'auto', minWidth: '165px', padding: '0.5rem 0.85rem', fontSize: '0.84rem' }}
+            style={{ width: '100%', padding: '0.5rem 0.7rem', fontSize: '16px' }}
             value={sort}
             onChange={(e) => setSort(e.target.value)}
             aria-label="Sort products"
           >
-            <option value="newest">Sort: Newest</option>
-            <option value="price_asc">Price: Low to High</option>
-            <option value="price_desc">Price: High to Low</option>
-            <option value="name_asc">Name: A to Z</option>
+            <option value="newest">Newest</option>
+            <option value="price_asc">Price: Low–High</option>
+            <option value="price_desc">Price: High–Low</option>
+            <option value="name_asc">Name: A–Z</option>
           </select>
         </div>
       </div>
@@ -1193,7 +1255,7 @@ export default function HomePage() {
           justifyContent: 'space-between',
           flexWrap: 'wrap',
           gap: '0.75rem',
-          marginBottom: '1.25rem',
+          marginBottom: '1.15rem',
         }}
       >
         <div>
@@ -1202,7 +1264,7 @@ export default function HomePage() {
               display: 'inline-flex',
               alignItems: 'center',
               gap: '0.4rem',
-              fontSize: '0.82rem',
+              fontSize: '0.78rem',
               fontWeight: 700,
               color: 'var(--secondary-text)',
               marginBottom: '0.2rem',
@@ -1211,7 +1273,7 @@ export default function HomePage() {
             <Flame size={15} />
             <span>Full Curated Catalog</span>
           </div>
-          <h2 style={{ fontSize: '1.55rem' }}>Explore all essentials</h2>
+          <h2 style={{ fontSize: isMobile ? '1.3rem' : '1.55rem' }}>Explore all essentials</h2>
         </div>
 
         {(category !== 'all' || catalogSearch.trim() !== '') && (
@@ -1266,8 +1328,8 @@ export default function HomePage() {
                     className="product-category"
                     style={{
                       position: 'absolute',
-                      top: '0.75rem',
-                      left: '0.75rem',
+                      top: isMobile ? '0.5rem' : '0.75rem',
+                      left: isMobile ? '0.5rem' : '0.75rem',
                       background: 'rgba(255, 255, 255, 0.94)',
                       boxShadow: '0 2px 8px rgba(40,35,61,0.08)',
                     }}
@@ -1281,7 +1343,7 @@ export default function HomePage() {
                     {product.name}
                   </Link>
 
-                  {product.description && (
+                  {!isMobile && product.description && (
                     <p
                       style={{
                         fontSize: '0.82rem',
@@ -1297,11 +1359,11 @@ export default function HomePage() {
                   )}
 
                   {product.stock === 0 ? (
-                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--danger)' }}>
+                    <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--danger)' }}>
                       Out of stock
                     </div>
                   ) : product.stock <= 10 ? (
-                    <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--warning)' }}>
+                    <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--warning)' }}>
                       Only {product.stock} left
                     </div>
                   ) : null}
@@ -1311,9 +1373,9 @@ export default function HomePage() {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
-                      gap: '0.5rem',
+                      gap: '0.4rem',
                       marginTop: 'auto',
-                      paddingTop: '0.65rem',
+                      paddingTop: '0.55rem',
                       borderTop: '1px solid var(--border)',
                     }}
                   >
@@ -1327,7 +1389,7 @@ export default function HomePage() {
                       disabled={product.stock === 0}
                       onClick={() => handleAddToCart(product)}
                     >
-                      {isAdded ? <Check size={15} /> : <ShoppingCart size={15} />}
+                      {isAdded ? <Check size={14} /> : <ShoppingCart size={14} />}
                       <span>{product.stock === 0 ? 'Sold Out' : isAdded ? 'Added' : 'Add'}</span>
                     </button>
                   </div>
@@ -1342,11 +1404,11 @@ export default function HomePage() {
       {!loading && budgetPicks.length > 0 && (
         <section
           style={{
-            marginTop: '3.25rem',
-            borderRadius: '24px',
+            marginTop: isMobile ? '2.25rem' : '3.25rem',
+            borderRadius: isMobile ? '20px' : '24px',
             border: '1px solid var(--border)',
             background: 'var(--surface-hover)',
-            padding: '1.75rem',
+            padding: isMobile ? '1.15rem 0.95rem' : '1.75rem',
           }}
         >
           <div
@@ -1356,7 +1418,7 @@ export default function HomePage() {
               alignItems: 'flex-end',
               flexWrap: 'wrap',
               gap: '0.75rem',
-              marginBottom: '1.25rem',
+              marginBottom: '1.1rem',
             }}
           >
             <div>
@@ -1365,7 +1427,7 @@ export default function HomePage() {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '0.4rem',
-                  fontSize: '0.82rem',
+                  fontSize: '0.78rem',
                   fontWeight: 700,
                   color: 'var(--secondary-text)',
                 }}
@@ -1373,7 +1435,9 @@ export default function HomePage() {
                 <BadgeIndianRupee size={15} />
                 <span>Budget finds</span>
               </div>
-              <h2 style={{ fontSize: '1.45rem', marginTop: '0.2rem' }}>Top-rated under ₹1,200</h2>
+              <h2 style={{ fontSize: isMobile ? '1.25rem' : '1.45rem', marginTop: '0.2rem' }}>
+                Top-rated under ₹1,200
+              </h2>
             </div>
 
             <button
@@ -1389,15 +1453,15 @@ export default function HomePage() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(270px, 1fr))',
-              gap: '1rem',
+              gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(270px, 1fr))',
+              gap: '0.85rem',
             }}
           >
             {budgetPicks.map((item) => (
               <div
                 key={item._id}
                 className="card"
-                style={{ display: 'flex', alignItems: 'flex-start', gap: '0.9rem', padding: '1.1rem' }}
+                style={{ display: 'flex', alignItems: 'flex-start', gap: '0.85rem', padding: '1rem' }}
               >
                 <img
                   src={resolveProductImage(item.imageUrl)}
@@ -1421,7 +1485,7 @@ export default function HomePage() {
                       to={`/products/${item._id}`}
                       style={{
                         fontWeight: 700,
-                        fontSize: '0.92rem',
+                        fontSize: '0.9rem',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         whiteSpace: 'nowrap',
@@ -1435,7 +1499,7 @@ export default function HomePage() {
                         color: 'var(--tertiary-text)',
                         borderRadius: '999px',
                         padding: '0.12rem 0.55rem',
-                        fontSize: '0.75rem',
+                        fontSize: '0.74rem',
                         fontWeight: 700,
                         flexShrink: 0,
                       }}
@@ -1443,14 +1507,14 @@ export default function HomePage() {
                       ₹{Number(item.price).toLocaleString('en-IN')}
                     </span>
                   </div>
-                  <p style={{ fontSize: '0.8rem', color: 'var(--muted)', marginTop: '0.25rem' }}>
+                  <p style={{ fontSize: '0.78rem', color: 'var(--muted)', marginTop: '0.2rem' }}>
                     {item.category}
                   </p>
                   <button
                     type="button"
                     onClick={() => handleAddToCart(item)}
                     style={{
-                      marginTop: '0.55rem',
+                      marginTop: '0.5rem',
                       background: 'transparent',
                       border: 'none',
                       padding: 0,
@@ -1473,11 +1537,11 @@ export default function HomePage() {
       <section
         className="card"
         style={{
-          marginTop: '2.25rem',
+          marginTop: isMobile ? '1.75rem' : '2.25rem',
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-          gap: '1.5rem',
-          padding: '1.5rem',
+          gridTemplateColumns: isMobile ? '1fr' : 'repeat(auto-fit, minmax(240px, 1fr))',
+          gap: '1.25rem',
+          padding: isMobile ? '1.15rem' : '1.5rem',
         }}
       >
         <div style={{ display: 'flex', gap: '0.85rem' }}>
@@ -1499,7 +1563,7 @@ export default function HomePage() {
           <div>
             <h3 style={{ fontSize: '0.95rem', fontWeight: 700 }}>Curated catalog</h3>
             <p style={{ fontSize: '0.82rem', color: 'var(--muted)', marginTop: '0.2rem' }}>
-              100 verified essentials across 25 categories ready to dispatch.
+              200+ verified apparel essentials across {categories.length || 10} categories ready to dispatch.
             </p>
           </div>
         </div>

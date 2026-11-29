@@ -17,7 +17,7 @@ import { detectProductKeywords } from '../../utils/visualSearch';
 const INITIAL_MESSAGE = {
   role: 'assistant',
   content:
-    'Hi! I am your NovaCart AI Shopping Agent. Ask me to find products, compare items, build a budget bundle, add items to your cart, or upload a photo to shop visually!',
+    'Hi! I am your NovaCart AI Shopping Agent. Ask me to find apparel, compare outfits, build a budget bundle, add items to your cart, or upload a photo to shop visually!',
 };
 
 const FREE_SHIPPING_LIMIT = 500;
@@ -41,11 +41,37 @@ export default function FloatingChatWidget() {
   const [scanningImage, setScanningImage] = useState(false);
   const [addedIds, setAddedIds] = useState({});
   const [messages, setMessages] = useState([INITIAL_MESSAGE]);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 640 : false
+  );
+  const [viewportHeight, setViewportHeight] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.visualViewport?.height || window.innerHeight
+      : 700
+  );
+
   const bottomRef = useRef(null);
   const fileInputRef = useRef(null);
 
   const userId = user?._id || user?.id;
   const remainingForFreeShipping = Math.max(0, FREE_SHIPPING_LIMIT - subtotal);
+
+  // Track mobile breakpoint and dynamic visualViewport (keyboard-safe on iOS & Android)
+  useEffect(() => {
+    function updateViewport() {
+      setIsMobile(window.innerWidth < 640);
+      const nextHeight = window.visualViewport?.height || window.innerHeight;
+      setViewportHeight(nextHeight);
+    }
+
+    updateViewport();
+    window.addEventListener('resize', updateViewport, { passive: true });
+    window.visualViewport?.addEventListener('resize', updateViewport);
+    return () => {
+      window.removeEventListener('resize', updateViewport);
+      window.visualViewport?.removeEventListener('resize', updateViewport);
+    };
+  }, []);
 
   // Listen for global "Ask AI" triggers from Navbar, HomePage hero, ProductDetailPage, and Footer
   useEffect(() => {
@@ -87,7 +113,7 @@ export default function FloatingChatWidget() {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, loading, scanningImage, open]);
+  }, [messages, loading, scanningImage, open, viewportHeight]);
 
   function handleQuickAdd(product, qty = 1) {
     if (!product || product.stock <= 0) return;
@@ -191,7 +217,7 @@ export default function FloatingChatWidget() {
       const searchTerms = keywords.length > 0 ? keywords.join(' ') : topLabel;
       await sendPrompt(
         `Show me products matching: ${searchTerms}`,
-        `📷 Visual Search: "${topLabel}"`
+        `Visual Search: "${topLabel}"`
       );
     } catch {
       setMessages((prev) => [
@@ -204,28 +230,47 @@ export default function FloatingChatWidget() {
   }
 
   const quickPrompts = isAdmin
-    ? ['Show low stock items under 15', 'Store order summary', 'Build a tech bundle under ₹5000']
+    ? ['Show low stock items under 10', 'Store order summary', 'Build an outfit bundle under ₹4000']
     : [
         ...(subtotal > 0 && remainingForFreeShipping > 0
           ? [`Products under ₹${Math.ceil(remainingForFreeShipping)}`]
-          : ['Build a setup under ₹4000']),
-        'Cheapest electronics',
-        'Compare top headphones',
+          : ['Summer linen shirts under ₹2000']),
+        'Festive ethnic kurtas',
+        'Casual outfits under ₹1500',
       ];
+
+  const mobileDrawerHeight = Math.max(290, Math.min(540, viewportHeight - 20));
 
   return (
     <>
       {open && (
         <div
           className="chat-window"
+          data-chat-drawer="true"
           role="dialog"
+          aria-modal={isMobile ? 'true' : undefined}
           aria-label="Store Assistant Chat"
-          style={{
-            width: '390px',
-            maxWidth: 'calc(100vw - 24px)',
-            height: '550px',
-            maxHeight: '82vh',
-          }}
+          style={
+            isMobile
+              ? {
+                  position: 'fixed',
+                  left: '0.5rem',
+                  right: '0.5rem',
+                  bottom: '0.5rem',
+                  width: 'auto',
+                  maxWidth: 'none',
+                  height: `${mobileDrawerHeight}px`,
+                  maxHeight: 'calc(100dvh - 1rem)',
+                  borderRadius: '20px',
+                  zIndex: 80,
+                }
+              : {
+                  width: '390px',
+                  maxWidth: 'calc(100vw - 24px)',
+                  height: '550px',
+                  maxHeight: '82dvh',
+                }
+          }
         >
           <div className="chat-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -294,17 +339,19 @@ export default function FloatingChatWidget() {
           {subtotal > 0 && (
             <div
               style={{
-                padding: '0.5rem 0.85rem',
+                padding: '0.45rem 0.85rem',
                 background:
                   remainingForFreeShipping === 0 ? 'var(--success-bg)' : 'var(--secondary)',
                 color:
                   remainingForFreeShipping === 0 ? 'var(--tertiary-text)' : 'var(--secondary-text)',
                 borderBottom: '1px solid var(--border)',
-                fontSize: '0.78rem',
+                fontSize: '0.76rem',
                 fontWeight: 600,
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
+                gap: '0.5rem',
+                flexShrink: 0,
               }}
             >
               <span>
@@ -327,6 +374,7 @@ export default function FloatingChatWidget() {
                     fontWeight: 700,
                     cursor: 'pointer',
                     fontSize: '0.72rem',
+                    flexShrink: 0,
                   }}
                 >
                   Find picks
@@ -345,7 +393,7 @@ export default function FloatingChatWidget() {
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: `repeat(${Math.min(msg.comparison.products.length, 2)}, 1fr)`,
+                      gridTemplateColumns: `repeat(${Math.min(msg.comparison.products.length, 2)}, minmax(0, 1fr))`,
                       gap: '0.55rem',
                       marginTop: '0.15rem',
                     }}
@@ -436,6 +484,7 @@ export default function FloatingChatWidget() {
                         display: 'flex',
                         gap: '0.6rem',
                         overflowX: 'auto',
+                        WebkitOverflowScrolling: 'touch',
                         paddingBottom: '0.35rem',
                       }}
                     >
@@ -443,8 +492,8 @@ export default function FloatingChatWidget() {
                         <div
                           key={p._id}
                           style={{
-                            minWidth: '160px',
-                            maxWidth: '160px',
+                            minWidth: '155px',
+                            maxWidth: '155px',
                             border: '1px solid var(--border)',
                             borderRadius: '14px',
                             padding: '0.55rem',
@@ -467,7 +516,7 @@ export default function FloatingChatWidget() {
                               }}
                               style={{
                                 width: '100%',
-                                height: '82px',
+                                height: '80px',
                                 objectFit: 'cover',
                                 borderRadius: '10px',
                                 background: 'var(--secondary)',
@@ -569,9 +618,11 @@ export default function FloatingChatWidget() {
               display: 'flex',
               gap: '0.4rem',
               overflowX: 'auto',
+              WebkitOverflowScrolling: 'touch',
               padding: '0.45rem 0.75rem',
               background: 'var(--surface)',
               borderTop: '1px solid var(--border)',
+              flexShrink: 0,
             }}
           >
             {quickPrompts.map((chip) => (
@@ -582,6 +633,7 @@ export default function FloatingChatWidget() {
                 disabled={loading || scanningImage}
                 style={{
                   whiteSpace: 'nowrap',
+                  flexShrink: 0,
                   fontSize: '0.73rem',
                   fontWeight: 600,
                   padding: '0.28rem 0.65rem',
@@ -612,6 +664,7 @@ export default function FloatingChatWidget() {
               disabled={loading || scanningImage}
               title="Search by photo (runs locally in browser)"
               aria-label="Visual search with photo"
+              style={{ flexShrink: 0 }}
             >
               <Camera size={16} />
             </button>
@@ -621,11 +674,13 @@ export default function FloatingChatWidget() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               disabled={loading || scanningImage}
+              style={{ fontSize: '16px', minWidth: 0 }}
             />
             <button
               type="submit"
               className="btn btn-primary btn-sm"
               disabled={loading || scanningImage || !input.trim()}
+              style={{ flexShrink: 0 }}
             >
               <Send size={16} />
             </button>
@@ -633,15 +688,18 @@ export default function FloatingChatWidget() {
         </div>
       )}
 
-      <button
-        type="button"
-        className="chat-fab"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-label="Toggle AI Store Assistant"
-      >
-        {open ? <X size={18} /> : <MessageCircle size={18} />}
-        <span>AI Assistant</span>
-      </button>
+      {/* Hide floating toggle button while drawer is open on mobile so it never overlaps */}
+      {!(open && isMobile) && (
+        <button
+          type="button"
+          className="chat-fab"
+          onClick={() => setOpen((prev) => !prev)}
+          aria-label="Toggle AI Store Assistant"
+        >
+          {open ? <X size={18} /> : <MessageCircle size={18} />}
+          <span>AI Assistant</span>
+        </button>
+      )}
     </>
   );
 }
