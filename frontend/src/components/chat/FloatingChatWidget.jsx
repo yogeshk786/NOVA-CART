@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, MessageCircle, PackagePlus, Send, ShoppingCart, Sparkles, Trash2, X } from 'lucide-react';
+import {
+  Camera,
+  MessageCircle,
+  PackagePlus,
+  Send,
+  ShoppingCart,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import apiClient from '../../api/axiosClient';
 import { useAuth } from '../../context/AuthContext';
 import { useCart } from '../../context/CartContext';
@@ -13,7 +22,7 @@ const INITIAL_MESSAGE = {
 
 const FREE_SHIPPING_LIMIT = 500;
 const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '');
-const FALLBACK_IMG = 'https://placehold.co/300x200/1a1a1a/d4af37?text=NovaCart';
+const FALLBACK_IMG = 'https://placehold.co/300x200/EDE8FF/28233D?text=NovaCart';
 
 function resolveProductImage(url) {
   if (!url) return FALLBACK_IMG;
@@ -37,6 +46,20 @@ export default function FloatingChatWidget() {
 
   const userId = user?._id || user?.id;
   const remainingForFreeShipping = Math.max(0, FREE_SHIPPING_LIMIT - subtotal);
+
+  // Listen for global "Ask AI" triggers from Navbar, HomePage hero, ProductDetailPage, and Footer
+  useEffect(() => {
+    function handleOpenChat(e) {
+      setOpen(true);
+      const incomingPrompt = e.detail?.prompt?.trim();
+      if (incomingPrompt) {
+        setInput(incomingPrompt);
+      }
+    }
+
+    window.addEventListener('novacart:open-chat', handleOpenChat);
+    return () => window.removeEventListener('novacart:open-chat', handleOpenChat);
+  }, []);
 
   useEffect(() => {
     setInput('');
@@ -84,7 +107,9 @@ export default function FloatingChatWidget() {
       ...prev,
       {
         role: 'assistant',
-        content: `Added all ${bundle.items.length} bundle items (₹${Number(bundle.totalPrice).toLocaleString('en-IN')}) to your cart!`,
+        content: `Added all ${bundle.items.length} bundle items (₹${Number(
+          bundle.totalPrice
+        ).toLocaleString('en-IN')}) to your cart!`,
       },
     ]);
   }
@@ -179,11 +204,7 @@ export default function FloatingChatWidget() {
   }
 
   const quickPrompts = isAdmin
-    ? [
-        'Show low stock items under 15',
-        'Store order summary',
-        'Build a tech bundle under ₹5000',
-      ]
+    ? ['Show low stock items under 15', 'Store order summary', 'Build a tech bundle under ₹5000']
     : [
         ...(subtotal > 0 && remainingForFreeShipping > 0
           ? [`Products under ₹${Math.ceil(remainingForFreeShipping)}`]
@@ -199,30 +220,72 @@ export default function FloatingChatWidget() {
           className="chat-window"
           role="dialog"
           aria-label="Store Assistant Chat"
-          style={{ width: '380px', maxWidth: 'calc(100vw - 24px)', height: '540px', maxHeight: '82vh' }}
+          style={{
+            width: '390px',
+            maxWidth: 'calc(100vw - 24px)',
+            height: '550px',
+            maxHeight: '82vh',
+          }}
         >
           <div className="chat-header">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
-              <Sparkles size={16} color="#d4af37" />
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <span
+                style={{
+                  width: '28px',
+                  height: '28px',
+                  borderRadius: '8px',
+                  background: 'var(--surface)',
+                  color: 'var(--secondary-text)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: '0 2px 6px rgba(40,35,61,0.08)',
+                }}
+              >
+                <Sparkles size={15} />
+              </span>
               <span>AI Shopping Agent</span>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
               <button
                 type="button"
                 onClick={handleClearHistory}
                 title="Clear chat history"
-                style={{ background: 'transparent', border: 'none', color: '#b6ab93', cursor: 'pointer' }}
+                style={{
+                  background: 'rgba(255,255,255,0.65)',
+                  border: '1px solid var(--border)',
+                  borderRadius: '8px',
+                  width: '30px',
+                  height: '30px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'var(--muted)',
+                  cursor: 'pointer',
+                }}
                 aria-label="Clear chat history"
               >
-                <Trash2 size={16} />
+                <Trash2 size={15} />
               </button>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                style={{ background: 'transparent', border: 'none', color: '#f3e5c0', cursor: 'pointer' }}
+                style={{
+                  background: 'rgba(255,255,255,0.65)',
+                  border: '1px solid var(--border)',
+                  borderRadius: '8px',
+                  width: '30px',
+                  height: '30px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'var(--text)',
+                  cursor: 'pointer',
+                }}
                 aria-label="Close chat"
               >
-                <X size={18} />
+                <X size={16} />
               </button>
             </div>
           </div>
@@ -231,10 +294,14 @@ export default function FloatingChatWidget() {
           {subtotal > 0 && (
             <div
               style={{
-                padding: '0.45rem 0.75rem',
-                background: remainingForFreeShipping === 0 ? 'rgba(34,197,94,0.14)' : 'rgba(212,175,55,0.12)',
-                borderBottom: '1px solid rgba(212,175,55,0.2)',
-                fontSize: '0.76rem',
+                padding: '0.5rem 0.85rem',
+                background:
+                  remainingForFreeShipping === 0 ? 'var(--success-bg)' : 'var(--secondary)',
+                color:
+                  remainingForFreeShipping === 0 ? 'var(--tertiary-text)' : 'var(--secondary-text)',
+                borderBottom: '1px solid var(--border)',
+                fontSize: '0.78rem',
+                fontWeight: 600,
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
@@ -242,21 +309,24 @@ export default function FloatingChatWidget() {
             >
               <span>
                 {remainingForFreeShipping === 0
-                  ? '🎉 You unlocked FREE shipping!'
+                  ? 'You unlocked FREE shipping!'
                   : `Add ₹${remainingForFreeShipping.toFixed(0)} more for FREE shipping`}
               </span>
               {remainingForFreeShipping > 0 && (
                 <button
                   type="button"
-                  onClick={() => sendPrompt(`Show products under ₹${Math.ceil(remainingForFreeShipping)}`)}
+                  onClick={() =>
+                    sendPrompt(`Show products under ₹${Math.ceil(remainingForFreeShipping)}`)
+                  }
                   style={{
-                    background: 'transparent',
-                    border: 'none',
-                    color: '#d4af37',
-                    fontWeight: 600,
+                    background: 'var(--surface)',
+                    border: '1px solid var(--border)',
+                    borderRadius: '999px',
+                    padding: '0.15rem 0.6rem',
+                    color: 'var(--secondary-text)',
+                    fontWeight: 700,
                     cursor: 'pointer',
-                    fontSize: '0.75rem',
-                    textDecoration: 'underline',
+                    fontSize: '0.72rem',
                   }}
                 >
                   Find picks
@@ -267,7 +337,7 @@ export default function FloatingChatWidget() {
 
           <div className="chat-messages">
             {messages.map((msg, idx) => (
-              <div key={idx} style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+              <div key={idx} style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
                 <div className={`chat-bubble ${msg.role}`}>{msg.content}</div>
 
                 {/* Side-by-Side Comparison View */}
@@ -276,7 +346,7 @@ export default function FloatingChatWidget() {
                     style={{
                       display: 'grid',
                       gridTemplateColumns: `repeat(${Math.min(msg.comparison.products.length, 2)}, 1fr)`,
-                      gap: '0.5rem',
+                      gap: '0.55rem',
                       marginTop: '0.15rem',
                     }}
                   >
@@ -284,15 +354,16 @@ export default function FloatingChatWidget() {
                       <div
                         key={p._id}
                         style={{
-                          border: '1px solid rgba(212,175,55,0.35)',
-                          borderRadius: '10px',
-                          padding: '0.55rem',
-                          background: 'rgba(255,255,255,0.03)',
+                          border: '1px solid var(--border)',
+                          borderRadius: '14px',
+                          padding: '0.6rem',
+                          background: 'var(--surface)',
+                          boxShadow: '0 4px 12px rgba(40,35,61,0.05)',
                           fontSize: '0.78rem',
                           display: 'flex',
                           flexDirection: 'column',
                           justifyContent: 'space-between',
-                          gap: '0.35rem',
+                          gap: '0.4rem',
                         }}
                       >
                         <div>
@@ -305,25 +376,46 @@ export default function FloatingChatWidget() {
                             }}
                             style={{
                               width: '100%',
-                              height: '72px',
+                              height: '76px',
                               objectFit: 'cover',
-                              borderRadius: '6px',
-                              marginBottom: '0.35rem',
+                              borderRadius: '10px',
+                              background: 'var(--secondary)',
+                              marginBottom: '0.4rem',
                             }}
                           />
-                          <div style={{ fontWeight: 700, lineHeight: 1.25 }}>{p.name}</div>
-                          <div style={{ color: '#d4af37', fontWeight: 700, margin: '0.2rem 0' }}>
+                          <div style={{ fontWeight: 700, lineHeight: 1.3, color: 'var(--text)' }}>
+                            {p.name}
+                          </div>
+                          <div
+                            style={{
+                              fontFamily: 'Manrope, Inter, sans-serif',
+                              color: 'var(--text)',
+                              fontWeight: 800,
+                              fontSize: '0.88rem',
+                              margin: '0.2rem 0',
+                            }}
+                          >
                             ₹{Number(p.price).toLocaleString('en-IN')}
                           </div>
-                          <div style={{ fontSize: '0.72rem', opacity: 0.8 }}>{p.category}</div>
-                          <div style={{ fontSize: '0.72rem', color: p.stock > 0 ? '#4ade80' : '#f87171' }}>
-                            {p.stock > 0 ? `${p.stock} in stock` : 'Out of stock'}
+                          <div style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>
+                            {p.category}
                           </div>
+                          {p.stock <= 10 && (
+                            <div
+                              style={{
+                                fontSize: '0.7rem',
+                                fontWeight: 700,
+                                color: p.stock > 0 ? 'var(--warning)' : 'var(--danger)',
+                              }}
+                            >
+                              {p.stock > 0 ? `Only ${p.stock} left` : 'Out of stock'}
+                            </div>
+                          )}
                         </div>
                         <button
                           type="button"
                           className="btn btn-primary btn-sm"
-                          style={{ width: '100%', fontSize: '0.72rem', padding: '0.3rem' }}
+                          style={{ width: '100%', fontSize: '0.73rem', padding: '0.35rem' }}
                           disabled={p.stock <= 0}
                           onClick={() => handleQuickAdd(p)}
                         >
@@ -342,25 +434,26 @@ export default function FloatingChatWidget() {
                     <div
                       style={{
                         display: 'flex',
-                        gap: '0.55rem',
+                        gap: '0.6rem',
                         overflowX: 'auto',
-                        paddingBottom: '0.3rem',
+                        paddingBottom: '0.35rem',
                       }}
                     >
                       {msg.products.map((p) => (
                         <div
                           key={p._id}
                           style={{
-                            minWidth: '155px',
-                            maxWidth: '155px',
-                            border: '1px solid rgba(255,255,255,0.12)',
-                            borderRadius: '10px',
-                            padding: '0.5rem',
-                            background: 'rgba(255,255,255,0.04)',
+                            minWidth: '160px',
+                            maxWidth: '160px',
+                            border: '1px solid var(--border)',
+                            borderRadius: '14px',
+                            padding: '0.55rem',
+                            background: 'var(--surface)',
+                            boxShadow: '0 4px 12px rgba(40,35,61,0.05)',
                             display: 'flex',
                             flexDirection: 'column',
                             justifyContent: 'space-between',
-                            gap: '0.35rem',
+                            gap: '0.4rem',
                             fontSize: '0.78rem',
                           }}
                         >
@@ -374,16 +467,18 @@ export default function FloatingChatWidget() {
                               }}
                               style={{
                                 width: '100%',
-                                height: '78px',
+                                height: '82px',
                                 objectFit: 'cover',
-                                borderRadius: '6px',
-                                marginBottom: '0.35rem',
+                                borderRadius: '10px',
+                                background: 'var(--secondary)',
+                                marginBottom: '0.4rem',
                               }}
                             />
                             <div
                               style={{
-                                fontWeight: 600,
-                                lineHeight: 1.25,
+                                fontWeight: 700,
+                                color: 'var(--text)',
+                                lineHeight: 1.28,
                                 display: '-webkit-box',
                                 WebkitLineClamp: 2,
                                 WebkitBoxOrient: 'vertical',
@@ -392,12 +487,28 @@ export default function FloatingChatWidget() {
                             >
                               {p.name}
                             </div>
-                            <div style={{ color: '#d4af37', fontWeight: 700, marginTop: '0.2rem' }}>
+                            <div
+                              style={{
+                                fontFamily: 'Manrope, Inter, sans-serif',
+                                color: 'var(--text)',
+                                fontWeight: 800,
+                                fontSize: '0.88rem',
+                                marginTop: '0.25rem',
+                              }}
+                            >
                               ₹{Number(p.price).toLocaleString('en-IN')}
                             </div>
-                            <div style={{ fontSize: '0.7rem', color: p.stock > 0 ? '#4ade80' : '#f87171' }}>
-                              {p.stock > 0 ? `${p.stock} left` : 'Out of stock'}
-                            </div>
+                            {p.stock <= 10 && (
+                              <div
+                                style={{
+                                  fontSize: '0.7rem',
+                                  fontWeight: 700,
+                                  color: p.stock > 0 ? 'var(--warning)' : 'var(--danger)',
+                                }}
+                              >
+                                {p.stock > 0 ? `Only ${p.stock} left` : 'Out of stock'}
+                              </div>
+                            )}
                           </div>
 
                           <button
@@ -406,11 +517,11 @@ export default function FloatingChatWidget() {
                             style={{
                               width: '100%',
                               fontSize: '0.73rem',
-                              padding: '0.32rem',
+                              padding: '0.35rem',
                               display: 'flex',
                               alignItems: 'center',
                               justifyContent: 'center',
-                              gap: '0.25rem',
+                              gap: '0.28rem',
                             }}
                             disabled={p.stock <= 0}
                             onClick={() => handleQuickAdd(p)}
@@ -456,10 +567,11 @@ export default function FloatingChatWidget() {
           <div
             style={{
               display: 'flex',
-              gap: '0.35rem',
+              gap: '0.4rem',
               overflowX: 'auto',
-              padding: '0.35rem 0.65rem',
-              borderTop: '1px solid rgba(255,255,255,0.08)',
+              padding: '0.45rem 0.75rem',
+              background: 'var(--surface)',
+              borderTop: '1px solid var(--border)',
             }}
           >
             {quickPrompts.map((chip) => (
@@ -470,12 +582,13 @@ export default function FloatingChatWidget() {
                 disabled={loading || scanningImage}
                 style={{
                   whiteSpace: 'nowrap',
-                  fontSize: '0.72rem',
-                  padding: '0.22rem 0.55rem',
+                  fontSize: '0.73rem',
+                  fontWeight: 600,
+                  padding: '0.28rem 0.65rem',
                   borderRadius: '999px',
-                  border: '1px solid rgba(212,175,55,0.35)',
-                  background: 'rgba(212,175,55,0.08)',
-                  color: 'inherit',
+                  border: '1px solid var(--border)',
+                  background: 'var(--secondary)',
+                  color: 'var(--secondary-text)',
                   cursor: 'pointer',
                 }}
               >
@@ -526,7 +639,7 @@ export default function FloatingChatWidget() {
         onClick={() => setOpen((prev) => !prev)}
         aria-label="Toggle AI Store Assistant"
       >
-        {open ? <X size={18} /> : <MessageCircle size={18} color="#d4af37" />}
+        {open ? <X size={18} /> : <MessageCircle size={18} />}
         <span>AI Assistant</span>
       </button>
     </>

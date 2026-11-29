@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { Sparkles, Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import Alert from '../components/common/Alert';
 
@@ -7,6 +8,7 @@ export default function RegisterPage() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const { register } = useAuth();
@@ -17,7 +19,7 @@ export default function RegisterPage() {
     setError('');
     setSubmitting(true);
     try {
-      await register(name, email, password);
+      await register(name.trim(), email.trim(), password);
       navigate('/', { replace: true });
     } catch (err) {
       setError(err.response?.data?.message || 'Registration failed.');
@@ -28,15 +30,41 @@ export default function RegisterPage() {
 
   return (
     <div className="container">
-      <div className="card auth-box">
-        <h1 style={{ marginBottom: '1rem' }}>Create Account</h1>
+      <div className="card auth-box" style={{ padding: '2rem' }}>
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '0.4rem',
+            background: 'var(--secondary)',
+            color: 'var(--secondary-text)',
+            padding: '0.3rem 0.75rem',
+            borderRadius: '999px',
+            fontSize: '0.75rem',
+            fontWeight: 700,
+            marginBottom: '0.85rem',
+          }}
+        >
+          <Sparkles size={14} />
+          <span>Join NovaCart</span>
+        </div>
+
+        <h1 style={{ fontSize: '1.65rem', marginBottom: '0.35rem' }}>Create Account</h1>
+        <p style={{ fontSize: '0.9rem', color: 'var(--muted)', marginBottom: '1.35rem' }}>
+          Save your cart, track orders, and unlock personalized AI shopping recommendations.
+        </p>
+
         <Alert message={error} />
 
         <form onSubmit={handleSubmit}>
           <div className="form-group">
-            <label className="form-label">Full Name</label>
+            <label className="form-label" htmlFor="register-name">
+              Full Name
+            </label>
             <input
+              id="register-name"
               className="input"
+              placeholder="e.g. Aarav Sharma"
               required
               minLength={2}
               value={name}
@@ -45,36 +73,80 @@ export default function RegisterPage() {
           </div>
 
           <div className="form-group">
-            <label className="form-label">Email</label>
+            <label className="form-label" htmlFor="register-email">
+              Email Address
+            </label>
             <input
+              id="register-email"
               className="input"
               type="email"
+              placeholder="you@example.com"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
           </div>
 
-          <div className="form-group">
-            <label className="form-label">Password (min 6 chars)</label>
-            <input
-              className="input"
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
+          <div className="form-group" style={{ marginBottom: '1.35rem' }}>
+            <label className="form-label" htmlFor="register-password">
+              Password (min 6 characters)
+            </label>
+            <div style={{ position: 'relative' }}>
+              <input
+                id="register-password"
+                className="input"
+                type={showPassword ? 'text' : 'password'}
+                placeholder="Create a strong password"
+                required
+                minLength={6}
+                style={{ paddingRight: '2.6rem' }}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                style={{
+                  position: 'absolute',
+                  right: '0.75rem',
+                  top: '50%',
+                  transform: 'translateY(-50%)',
+                  background: 'transparent',
+                  border: 'none',
+                  color: 'var(--muted)',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                }}
+              >
+                {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+              </button>
+            </div>
           </div>
 
-          <button type="submit" className="btn btn-primary" style={{ width: '100%' }} disabled={submitting}>
-            {submitting ? 'Creating account...' : 'Register'}
+          <button
+            type="submit"
+            className="btn btn-primary"
+            style={{ width: '100%', padding: '0.72rem 1.1rem' }}
+            disabled={submitting}
+          >
+            {submitting ? 'Creating account...' : 'Create Account'}
           </button>
         </form>
 
-        <p style={{ marginTop: '1rem', fontSize: '0.9rem', color: 'var(--muted)' }}>
+        <p
+          style={{
+            marginTop: '1.25rem',
+            paddingTop: '1rem',
+            borderTop: '1px solid var(--border)',
+            fontSize: '0.9rem',
+            color: 'var(--muted)',
+            textAlign: 'center',
+          }}
+        >
           Already have an account?{' '}
-          <Link to="/login" style={{ color: 'var(--primary)', fontWeight: 600 }}>
+          <Link to="/login" style={{ color: 'var(--secondary-text)', fontWeight: 700 }}>
             Sign in
           </Link>
         </p>
