@@ -1,201 +1,529 @@
-import { useState } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
-import { Sparkles, Eye, EyeOff, CheckCircle2, ArrowRight } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Minus,
+  Plus,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  Trash2,
+  Truck,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import Alert from '../components/common/Alert';
+import { useCart } from '../context/CartContext';
 
-export default function RegisterPage() {
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [error, setError] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const { user, loading: authLoading, register } = useAuth();
+const FREE_SHIPPING_THRESHOLD = 500;
+const SHIPPING_FEE = 49;
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/api\/?$/, '');
+const FALLBACK_IMG = 'https://placehold.co/240x240/EDE8FF/28233D?text=NovaCart';
+
+function resolveImage(url) {
+  if (!url) return FALLBACK_IMG;
+  if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
+    return url;
+  }
+  return `${API_BASE}${url.startsWith('/') ? '' : '/'}${url}`;
+}
+
+export default function CartPage() {
+  const { user, loading: authLoading } = useAuth();
+  const { items, subtotal, totalItems, updateQuantity, removeFromCart, clearCart } = useCart();
   const navigate = useNavigate();
 
-  // Redirect already-authenticated users away from the registration screen
-  if (!authLoading && user) {
-    return <Navigate to="/" replace />;
-  }
+  const numericSubtotal = Number(subtotal) || 0;
+  const qualifiesFreeShipping = numericSubtotal >= FREE_SHIPPING_THRESHOLD;
+  const remainingForFreeShipping = Math.max(0, FREE_SHIPPING_THRESHOLD - numericSubtotal);
+  const shippingProgress = Math.min(100, (numericSubtotal / FREE_SHIPPING_THRESHOLD) * 100);
+  const shippingCost = items.length === 0 || qualifiesFreeShipping ? 0 : SHIPPING_FEE;
+  const orderTotal = numericSubtotal + shippingCost;
 
-  const isPasswordValid = password.length >= 6;
+  if (items.length === 0) {
+    return (
+      <div className="container">
+        <div
+          className="card"
+          style={{
+            maxWidth: '540px',
+            margin: '2.5rem auto',
+            padding: '2.75rem 2rem',
+            textAlign: 'center',
+            borderRadius: '24px',
+          }}
+        >
+          <span
+            style={{
+              width: '56px',
+              height: '56px',
+              borderRadius: '16px',
+              background: 'var(--secondary)',
+              color: 'var(--secondary-text)',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              marginBottom: '1rem',
+            }}
+          >
+            <ShoppingBag size={26} />
+          </span>
 
-  async function handleSubmit(e) {
-    e.preventDefault();
-    if (submitting) return;
-    setError('');
-    setSubmitting(true);
-    try {
-      await register(name.trim(), email.trim(), password);
-      navigate('/', { replace: true });
-    } catch (err) {
-      setError(err.response?.data?.message || 'Registration failed. Please try again.');
-    } finally {
-      setSubmitting(false);
-    }
+          <h1 style={{ fontSize: '1.6rem', marginBottom: '0.45rem' }}>Your cart is empty</h1>
+          <p style={{ fontSize: '0.92rem', color: 'var(--muted)', marginBottom: '1.5rem' }}>
+            Explore our curated catalog or ask the NovaCart AI assistant to build a custom bundle
+            for you.
+          </p>
+
+          <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <Link to="/" className="btn btn-primary">
+              <Sparkles size={16} />
+              <span>Explore Catalog</span>
+            </Link>
+            {user && (
+              <Link to="/orders" className="btn btn-secondary">
+                <span>View Past Orders</span>
+              </Link>
+            )}
+          </div>
+        </div>
+      </div>
+    );
   }
 
   return (
     <div className="container">
-      <div className="card auth-box" style={{ padding: '2rem' }}>
-        <div
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '0.4rem',
-            background: 'var(--secondary)',
-            color: 'var(--secondary-text)',
-            padding: '0.3rem 0.75rem',
-            borderRadius: '999px',
-            fontSize: '0.75rem',
-            fontWeight: 700,
-            marginBottom: '0.85rem',
-          }}
-        >
-          <Sparkles size={14} />
-          <span>Join NovaCart</span>
-        </div>
-
-        <h1 style={{ fontSize: '1.65rem', marginBottom: '0.35rem' }}>Create Account</h1>
-        <p style={{ fontSize: '0.9rem', color: 'var(--muted)', marginBottom: '1.35rem' }}>
-          Save your cart, track orders, and unlock personalized AI shopping recommendations.
-        </p>
-
-        <Alert message={error} />
-
-        <form onSubmit={handleSubmit} aria-busy={submitting}>
-          <div className="form-group">
-            <label className="form-label" htmlFor="register-name">
-              Full Name
-            </label>
-            <input
-              id="register-name"
-              className="input"
-              type="text"
-              autoComplete="name"
-              placeholder="e.g. Aarav Sharma"
-              required
-              minLength={2}
-              value={name}
-              onChange={(e) => {
-                if (error) setError('');
-                setName(e.target.value);
-              }}
-            />
-          </div>
-
-          <div className="form-group">
-            <label className="form-label" htmlFor="register-email">
-              Email Address
-            </label>
-            <input
-              id="register-email"
-              className="input"
-              type="email"
-              autoComplete="email"
-              placeholder="you@example.com"
-              required
-              value={email}
-              onChange={(e) => {
-                if (error) setError('');
-                setEmail(e.target.value);
-              }}
-            />
-          </div>
-
-          <div className="form-group" style={{ marginBottom: '1.35rem' }}>
-            <div
+      {/* Page Header */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'flex-end',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '1rem',
+          marginBottom: '1.5rem',
+        }}
+      >
+        <div>
+          <Link
+            to="/"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.35rem',
+              fontSize: '0.84rem',
+              fontWeight: 700,
+              color: 'var(--secondary-text)',
+              marginBottom: '0.35rem',
+            }}
+          >
+            <ArrowLeft size={15} />
+            <span>Continue shopping</span>
+          </Link>
+          <h1 style={{ fontSize: '1.85rem' }}>
+            Shopping Cart{' '}
+            <span
               style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                marginBottom: '0.35rem',
+                fontSize: '1rem',
+                fontWeight: 700,
+                color: 'var(--muted)',
               }}
             >
-              <label className="form-label" htmlFor="register-password" style={{ marginBottom: 0 }}>
-                Password
-              </label>
-              <span
+              ({totalItems} {totalItems === 1 ? 'item' : 'items'})
+            </span>
+          </h1>
+        </div>
+
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={clearCart}
+          style={{ color: 'var(--danger)' }}
+        >
+          <Trash2 size={14} />
+          <span>Clear Cart</span>
+        </button>
+      </div>
+
+      {/* Free Shipping Progress Banner */}
+      <div
+        className="card"
+        style={{
+          padding: '1rem 1.25rem',
+          marginBottom: '1.5rem',
+          background: qualifiesFreeShipping
+            ? 'linear-gradient(135deg, var(--tertiary) 0%, var(--surface) 100%)'
+            : 'linear-gradient(135deg, var(--secondary) 0%, var(--surface) 100%)',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+            marginBottom: '0.55rem',
+            fontSize: '0.88rem',
+            fontWeight: 700,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <Truck
+              size={17}
+              color={qualifiesFreeShipping ? 'var(--tertiary-text)' : 'var(--secondary-text)'}
+            />
+            <span>
+              {qualifiesFreeShipping
+                ? 'You unlocked FREE express delivery on this order!'
+                : `Add ₹${remainingForFreeShipping.toLocaleString('en-IN')} more to unlock FREE express delivery.`}
+            </span>
+          </div>
+          <span
+            style={{
+              fontFamily: 'JetBrains Mono, monospace',
+              fontSize: '0.78rem',
+              color: 'var(--muted)',
+            }}
+          >
+            {Math.round(shippingProgress)}%
+          </span>
+        </div>
+
+        <div
+          style={{
+            height: '7px',
+            borderRadius: '999px',
+            background: 'rgba(40, 35, 61, 0.08)',
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            style={{
+              width: `${shippingProgress}%`,
+              height: '100%',
+              borderRadius: '999px',
+              background: qualifiesFreeShipping ? 'var(--tertiary-text)' : 'var(--primary)',
+              transition: 'width 0.25s ease',
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Main 2-Column Layout: Items List + Order Summary */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))',
+          gap: '1.5rem',
+          alignItems: 'start',
+        }}
+      >
+        {/* Left: Cart Items */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem', gridColumn: 'span 2' }}>
+          {items.map((item) => {
+            const productId = item._id || item.productId;
+            const maxStock = typeof item.stock === 'number' ? item.stock : 99;
+            const lineTotal = Number(item.price) * Number(item.quantity);
+
+            return (
+              <div
+                key={productId}
+                className="card"
                 style={{
-                  display: 'inline-flex',
+                  padding: '1.1rem',
+                  display: 'flex',
                   alignItems: 'center',
-                  gap: '0.25rem',
-                  fontSize: '0.74rem',
-                  fontWeight: 600,
-                  color: isPasswordValid ? 'var(--tertiary-text)' : 'var(--muted)',
+                  justifyContent: 'space-between',
+                  gap: '1rem',
+                  flexWrap: 'wrap',
                 }}
               >
-                {isPasswordValid && <CheckCircle2 size={13} />}
-                <span>{isPasswordValid ? '6+ chars met' : 'Min 6 characters'}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', flex: '1 1 240px' }}>
+                  <Link to={`/products/${productId}`}>
+                    <img
+                      src={resolveImage(item.imageUrl)}
+                      alt={item.name}
+                      onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = FALLBACK_IMG;
+                      }}
+                      style={{
+                        width: '76px',
+                        height: '76px',
+                        borderRadius: '14px',
+                        objectFit: 'cover',
+                        background: 'var(--secondary)',
+                        flexShrink: 0,
+                      }}
+                    />
+                  </Link>
+
+                  <div style={{ minWidth: 0 }}>
+                    {item.category && (
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          fontSize: '0.7rem',
+                          fontWeight: 700,
+                          background: 'var(--secondary)',
+                          color: 'var(--secondary-text)',
+                          padding: '0.14rem 0.55rem',
+                          borderRadius: '999px',
+                          marginBottom: '0.3rem',
+                        }}
+                      >
+                        {item.category}
+                      </span>
+                    )}
+                    <Link
+                      to={`/products/${productId}`}
+                      style={{
+                        display: 'block',
+                        fontWeight: 700,
+                        fontSize: '0.98rem',
+                        color: 'var(--text)',
+                        marginBottom: '0.2rem',
+                      }}
+                    >
+                      {item.name}
+                    </Link>
+                    <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
+                      ₹{Number(item.price).toLocaleString('en-IN')} each
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quantity Stepper & Line Total */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      border: '1px solid var(--border)',
+                      borderRadius: '12px',
+                      background: 'var(--bg)',
+                      padding: '0.2rem',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      aria-label="Decrease quantity"
+                      onClick={() => updateQuantity(productId, item.quantity - 1)}
+                      style={{
+                        width: '30px',
+                        height: '30px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        background: 'transparent',
+                        color: 'var(--text)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <Minus size={14} />
+                    </button>
+
+                    <span
+                      style={{
+                        minWidth: '30px',
+                        textAlign: 'center',
+                        fontWeight: 700,
+                        fontSize: '0.9rem',
+                      }}
+                    >
+                      {item.quantity}
+                    </span>
+
+                    <button
+                      type="button"
+                      aria-label="Increase quantity"
+                      disabled={item.quantity >= maxStock}
+                      onClick={() => updateQuantity(productId, item.quantity + 1)}
+                      style={{
+                        width: '30px',
+                        height: '30px',
+                        borderRadius: '8px',
+                        border: 'none',
+                        background: 'transparent',
+                        color: item.quantity >= maxStock ? 'var(--muted)' : 'var(--text)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: item.quantity >= maxStock ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      <Plus size={14} />
+                    </button>
+                  </div>
+
+                  <div
+                    style={{
+                      fontFamily: 'Manrope, Inter, sans-serif',
+                      fontWeight: 800,
+                      fontSize: '1rem',
+                      minWidth: '84px',
+                      textAlign: 'right',
+                    }}
+                  >
+                    ₹{lineTotal.toLocaleString('en-IN')}
+                  </div>
+
+                  <button
+                    type="button"
+                    aria-label={`Remove ${item.name}`}
+                    onClick={() => removeFromCart(productId)}
+                    style={{
+                      width: '34px',
+                      height: '34px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border)',
+                      background: 'var(--surface)',
+                      color: 'var(--danger)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Right: Sticky Order Summary */}
+        <aside
+          className="card"
+          style={{
+            padding: '1.5rem',
+            position: 'sticky',
+            top: '6.5rem',
+            borderRadius: '20px',
+          }}
+        >
+          <h2 style={{ fontSize: '1.2rem', marginBottom: '1rem' }}>Order Summary</h2>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem', fontSize: '0.9rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--muted)' }}>
+              <span>Subtotal ({totalItems} items)</span>
+              <span style={{ color: 'var(--text)', fontWeight: 600 }}>
+                ₹{numericSubtotal.toLocaleString('en-IN')}
               </span>
             </div>
 
-            <div style={{ position: 'relative' }}>
-              <input
-                id="register-password"
-                className="input"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="new-password"
-                placeholder="Create a strong password"
-                required
-                minLength={6}
-                style={{ paddingRight: '4.25rem' }}
-                value={password}
-                onChange={(e) => {
-                  if (error) setError('');
-                  setPassword(e.target.value);
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((prev) => !prev)}
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
+            <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--muted)' }}>
+              <span>Delivery</span>
+              <span
                 style={{
-                  position: 'absolute',
-                  right: '2.35rem',
-                  top: '50%',
-                  transform: 'translateY(-50%)',
-                  background: 'transparent',
-                  border: 'none',
-                  color: 'var(--muted)',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  padding: '0.2rem',
+                  color: qualifiesFreeShipping ? 'var(--tertiary-text)' : 'var(--text)',
+                  fontWeight: 700,
                 }}
               >
-                {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
-              </button>
+                {qualifiesFreeShipping ? 'FREE' : `₹${SHIPPING_FEE}`}
+              </span>
+            </div>
+
+            <div
+              style={{
+                borderTop: '1px solid var(--border)',
+                paddingTop: '0.85rem',
+                marginTop: '0.35rem',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'baseline',
+              }}
+            >
+              <span style={{ fontWeight: 700, fontSize: '1rem' }}>Total</span>
+              <span
+                style={{
+                  fontFamily: 'Manrope, Inter, sans-serif',
+                  fontWeight: 800,
+                  fontSize: '1.35rem',
+                }}
+              >
+                ₹{orderTotal.toLocaleString('en-IN')}
+              </span>
             </div>
           </div>
 
-          <button
-            type="submit"
-            className="btn btn-primary"
-            style={{ width: '100%', padding: '0.72rem 1.1rem' }}
-            disabled={submitting}
-          >
-            <span>{submitting ? 'Creating account...' : 'Create Account'}</span>
-            {!submitting && <ArrowRight size={15} />}
-          </button>
-        </form>
+          {authLoading ? (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled
+              style={{ width: '100%', marginTop: '1.25rem', padding: '0.78rem 1rem' }}
+            >
+              Checking session...
+            </button>
+          ) : user ? (
+            <div style={{ marginTop: '1.25rem' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => navigate('/checkout')}
+                style={{ width: '100%', padding: '0.78rem 1rem' }}
+              >
+                <span>Proceed to Checkout</span>
+                <ArrowRight size={16} />
+              </button>
+              <p
+                style={{
+                  fontSize: '0.78rem',
+                  color: 'var(--muted)',
+                  marginTop: '0.65rem',
+                  textAlign: 'center',
+                }}
+              >
+                Signed in as <strong style={{ color: 'var(--text)' }}>{user.name}</strong>
+              </p>
+            </div>
+          ) : (
+            <div
+              style={{
+                marginTop: '1.25rem',
+                padding: '0.9rem',
+                borderRadius: '14px',
+                background: 'var(--bg)',
+                border: '1px solid var(--border)',
+              }}
+            >
+              <p style={{ fontSize: '0.84rem', color: 'var(--text)', fontWeight: 600, marginBottom: '0.65rem' }}>
+                Sign in to place your order and track delivery.
+              </p>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <Link
+                  to="/login"
+                  state={{ from: '/checkout' }}
+                  className="btn btn-primary btn-sm"
+                  style={{ flex: 1 }}
+                >
+                  Sign In
+                </Link>
+                <Link to="/register" className="btn btn-secondary btn-sm" style={{ flex: 1 }}>
+                  Create Account
+                </Link>
+              </div>
+            </div>
+          )}
 
-        <p
-          style={{
-            marginTop: '1.25rem',
-            paddingTop: '1rem',
-            borderTop: '1px solid var(--border)',
-            fontSize: '0.9rem',
-            color: 'var(--muted)',
-            textAlign: 'center',
-          }}
-        >
-          Already have an account?{' '}
-          <Link to="/login" style={{ color: 'var(--secondary-text)', fontWeight: 700 }}>
-            Sign in
-          </Link>
-        </p>
+          <div
+            style={{
+              marginTop: '1rem',
+              paddingTop: '0.85rem',
+              borderTop: '1px solid var(--border)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.45rem',
+              fontSize: '0.78rem',
+              color: 'var(--muted)',
+            }}
+          >
+            <ShieldCheck size={15} color="var(--tertiary-text)" />
+            <span>Instant stock reservation & verified dispatch</span>
+          </div>
+        </aside>
       </div>
     </div>
   );
