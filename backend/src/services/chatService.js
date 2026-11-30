@@ -19,6 +19,54 @@ const PRODUCT_FIELDS = '_id name price category stock description imageUrl';
 const FALLBACK_MESSAGE =
   'Our AI assistant is temporarily unavailable. You can still browse our product catalog, check your cart, or view your orders from your account.';
 
+const STOP_WORDS = new Set([
+  'show',
+  'me',
+  'products',
+  'product',
+  'matching',
+  'find',
+  'search',
+  'for',
+  'need',
+  'want',
+  'looking',
+  'buy',
+  'get',
+  'some',
+  'top',
+  'best',
+  'compare',
+  'cool',
+  'nice',
+  'good',
+  'great',
+  'awesome',
+  'stylish',
+  'wtf',
+  'hey',
+  'hi',
+  'hello',
+  'please',
+  'pls',
+  'a',
+  'an',
+  'the',
+  'with',
+  'under',
+  'below',
+  'in',
+  'of',
+  'one',
+  'first',
+  'second',
+  'third',
+  'both',
+  'those',
+  'that',
+  'it',
+]);
+
 export function isMeaninglessInput(message) {
   if (typeof message !== 'string') return true;
   const trimmed = message.trim();
@@ -31,53 +79,49 @@ function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+function normalizeToken(word) {
+  const clean = String(word || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '');
+  if (!clean || clean.length < 2 || STOP_WORDS.has(clean)) return '';
+  if (clean.endsWith('es') && clean.length > 5) return clean.slice(0, -2);
+  if (clean.endsWith('s') && !clean.endsWith('ss') && clean.length > 4) return clean.slice(0, -1);
+  return clean;
+}
+
 function tokenizeKeywords(rawKeywords = [], fallbackText = '') {
-  const stopWords = new Set([
-    'show',
-    'me',
-    'products',
-    'product',
-    'matching',
-    'find',
-    'search',
-    'for',
-    'need',
-    'want',
-    'looking',
-    'buy',
-    'get',
-    'some',
-    'top',
-    'best',
-    'compare',
-    'a',
-    'an',
-    'the',
-    'with',
-    'under',
-    'below',
-    'in',
-    'of',
-    'one',
-    'first',
-    'second',
-    'third',
-    'both',
-    'those',
-    'that',
-    'it',
-  ]);
   const combined = [
     ...(Array.isArray(rawKeywords) ? rawKeywords : []),
     ...String(fallbackText || '').split(/[\s,]+/),
   ];
 
-  const tokens = combined
-    .map((w) => String(w).trim().toLowerCase().replace(/[^a-z0-9-]/g, ''))
-    .filter((w) => w.length >= 2 && !stopWords.has(w))
-    .map((w) => (w.endsWith('s') && w.length > 4 ? w.slice(0, -1) : w));
-
+  const tokens = combined.map(normalizeToken).filter(Boolean);
   return [...new Set(tokens)].slice(0, 6);
+}
+
+function rankProductsByRelevance(products = [], tokens = []) {
+  if (!Array.isArray(products) || products.length <= 1 || tokens.length === 0) {
+    return products;
+  }
+
+  return [...products]
+    .map((product) => {
+      const nameLower = String(product.name || '').toLowerCase();
+      const catLower = String(product.category || '').toLowerCase();
+      const descLower = String(product.description || '').toLowerCase();
+
+      let score = 0;
+      for (const token of tokens) {
+        if (nameLower.includes(token)) score += 10;
+        if (catLower.includes(token)) score += 6;
+        if (descLower.includes(token)) score += 2;
+      }
+      return { product, score };
+    })
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score || a.product.price - b.product.price)
+    .map((entry) => entry.product);
 }
 
 function extractJsonObject(raw) {
@@ -153,6 +197,8 @@ Return ONLY a JSON object with these fields:
   "usesPreviousContext": boolean
 }
 Rules:
+- Correct spelling typos in productName, category, and keywords (e.g., "glases" -> "glasses", "sneekers" -> "sneakers", "hedphones" -> "headphones").
+- Strip slang and filler adjectives ("wtf", "cool", "nice", "good", "awesome") from keywords and productName.
 - If the user refers to previously shown items ("the first one", "second one", "add both", "compare those two", "tell me more about it"), set "usesPreviousContext": true and resolve the productName/compareTerms from the recent conversation history.
 - "Add [product] to cart" / "Buy [product]" / "Add the second one" -> add_to_cart (extract productName & quantity, default 1)
 - "Remove [product] from cart" / "Delete [product]" -> remove_from_cart (extract productName)
@@ -162,7 +208,7 @@ Rules:
 - "Compare [A] vs [B]" / "Compare top [category]" / "Compare those two" -> compare_products (extract names into compareTerms)
 - "Low stock items" / "What needs restocking?" -> low_stock (extract stockThreshold, default 15)
 - "Is [product] in stock?" -> product_availability
-- ANY product request like "need sneaker", "looking for watch", "headphones", "show me [category] under [price]" -> product_search
+- ANY product request like "need sneaker", "looking for watch", "glasses", "show me [category] under [price]" -> product_search
 - "Tell me about [product]" / "More details on the first one" -> product_details
 - "What's the cheapest [category/product]?" -> cheapest_product
 - "What do you sell?" / "What categories?" -> categories
@@ -269,7 +315,6 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
 
   switch (intent) {
     case 'add_to_cart': {
-      // Handle ordinal follow-ups like "add the second one" or "add both"
       if (ordinalIndexes.length > 0 && previousProducts.length > 0) {
         const chosen = ordinalIndexes.map((idx) => previousProducts[idx]).filter(Boolean);
         const freshDocs = await Product.find({ _id: { $in: chosen.map((p) => p._id) } })
@@ -340,7 +385,9 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
         return { type: 'clarify', message: 'Which item would you like me to remove from your cart?' };
       }
       const regex = new RegExp(escapeRegex(term), 'i');
-      const inCart = (Array.isArray(cartItems) ? cartItems : []).find((item) => regex.test(item.name || ''));
+      const inCart = (Array.isArray(cartItems) ? cartItems : []).find((item) =>
+        regex.test(item.name || '')
+      );
       if (!inCart) {
         return { type: 'direct', message: `I couldn't find "${term}" in your current shopping cart.` };
       }
@@ -404,7 +451,11 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
         }
       }
 
-      let candidates = await Product.find(filter).sort({ price: 1 }).select(PRODUCT_FIELDS).limit(15).lean();
+      let candidates = await Product.find(filter)
+        .sort({ price: 1 })
+        .select(PRODUCT_FIELDS)
+        .limit(15)
+        .lean();
       if (candidates.length === 0) {
         candidates = await Product.find({
           stock: { $gt: 0 },
@@ -436,7 +487,10 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
       let found = [];
 
       if (ordinalIndexes.length >= 2 && previousProducts.length >= 2) {
-        const chosenIds = ordinalIndexes.slice(0, 3).map((idx) => previousProducts[idx]?._id).filter(Boolean);
+        const chosenIds = ordinalIndexes
+          .slice(0, 3)
+          .map((idx) => previousProducts[idx]?._id)
+          .filter(Boolean);
         found = await Product.find({ _id: { $in: chosenIds } }).select(PRODUCT_FIELDS).lean();
       }
 
@@ -493,7 +547,10 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
 
     case 'low_stock': {
       if (!user || user.role !== 'admin') {
-        return { type: 'direct', message: 'Low-stock inventory reports are restricted to store administrators.' };
+        return {
+          type: 'direct',
+          message: 'Low-stock inventory reports are restricted to store administrators.',
+        };
       }
       const threshold = Number(stockThreshold) || 15;
       const lowItems = await Product.find({ stock: { $lte: threshold } })
@@ -589,13 +646,15 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
         if (maxPrice !== null && maxPrice !== undefined) filter.price.$lte = Number(maxPrice);
       }
 
-      const products = await Product.find(filter)
+      const rawProducts = await Product.find(filter)
         .sort({ price: 1 })
         .select(PRODUCT_FIELDS)
-        .limit(8)
+        .limit(16)
         .lean();
 
-      if (products.length === 0) {
+      const rankedProducts = rankProductsByRelevance(rawProducts, cleanTokens).slice(0, 6);
+
+      if (rankedProducts.length === 0) {
         const label = category || productName || cleanTokens.join(', ') || 'matching products';
         return {
           type: 'direct',
@@ -603,13 +662,22 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
         };
       }
 
-      return { type: 'ai_format', data: { intent, products }, products };
+      return {
+        type: 'ai_format',
+        data: { intent, products: rankedProducts },
+        products: rankedProducts,
+        syncProductsToReply: true,
+      };
     }
 
     case 'cheapest_product': {
       const filter = {};
       const term = (category || productName || '').trim();
-      if (term) {
+      const cleanTokens = tokenizeKeywords(keywords, term);
+      if (cleanTokens.length > 0) {
+        const regex = new RegExp(cleanTokens.map(escapeRegex).join('|'), 'i');
+        filter.$or = [{ category: regex }, { name: regex }, { description: regex }];
+      } else if (term) {
         const regex = new RegExp(escapeRegex(term), 'i');
         filter.$or = [{ category: regex }, { name: regex }, { description: regex }];
       }
@@ -617,7 +685,7 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
       const cheapest = await Product.find(filter)
         .sort({ price: 1 })
         .select(PRODUCT_FIELDS)
-        .limit(3)
+        .limit(4)
         .lean();
 
       if (cheapest.length === 0) {
@@ -627,7 +695,12 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
         };
       }
 
-      return { type: 'ai_format', data: { intent, products: cheapest }, products: cheapest };
+      return {
+        type: 'ai_format',
+        data: { intent, products: cheapest },
+        products: cheapest,
+        syncProductsToReply: true,
+      };
     }
 
     case 'categories': {
@@ -646,7 +719,10 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
         };
       }
       const totalItems = cartItems.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
-      const subtotal = cartItems.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 0), 0);
+      const subtotal = cartItems.reduce(
+        (sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 0),
+        0
+      );
       return {
         type: 'ai_format',
         data: {
@@ -711,18 +787,19 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
       }
 
       if (user.role === 'admin') {
-        const [totalOrders, deliveredCount, shippedCount, processingCount, recentOrders] = await Promise.all([
-          Order.countDocuments(),
-          Order.countDocuments({ orderStatus: 'delivered' }),
-          Order.countDocuments({ orderStatus: 'shipped' }),
-          Order.countDocuments({ orderStatus: 'processing' }),
-          Order.find()
-            .populate('customer', 'name email')
-            .sort({ createdAt: -1 })
-            .select('items totalAmount paymentStatus orderStatus createdAt customer')
-            .limit(5)
-            .lean(),
-        ]);
+        const [totalOrders, deliveredCount, shippedCount, processingCount, recentOrders] =
+          await Promise.all([
+            Order.countDocuments(),
+            Order.countDocuments({ orderStatus: 'delivered' }),
+            Order.countDocuments({ orderStatus: 'shipped' }),
+            Order.countDocuments({ orderStatus: 'processing' }),
+            Order.find()
+              .populate('customer', 'name email')
+              .sort({ createdAt: -1 })
+              .select('items totalAmount paymentStatus orderStatus createdAt customer')
+              .limit(5)
+              .lean(),
+          ]);
         return {
           type: 'ai_format',
           data: {
@@ -772,29 +849,45 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
   }
 }
 
-async function generateGroundedResponse(openai, userMessage, dbResult) {
+async function generateGroundedResponse(openai, userMessage, dbResult, candidateProducts = []) {
   const stripImages = (arr) =>
-    Array.isArray(arr) ? arr.map(({ imageUrl, ...rest }) => rest) : arr;
+    Array.isArray(arr)
+      ? arr.map(({ imageUrl, _id, ...rest }) => ({ id: String(_id), ...rest }))
+      : arr;
 
   const sanitizedData = {
     ...dbResult,
     ...(dbResult.products ? { products: stripImages(dbResult.products) } : {}),
   };
 
+  const hasProductCards = Array.isArray(candidateProducts) && candidateProducts.length > 0;
+
   const completion = await openai.chat.completions.create({
     model: env.openaiModel,
-    temperature: 0.3,
-    max_tokens: 180,
+    temperature: 0.25,
+    max_tokens: 240,
     messages: [
       {
         role: 'system',
-        content: `You are a helpful e-commerce shopping assistant for NovaCart.
+        content: hasProductCards
+          ? `You are a helpful e-commerce shopping assistant for NovaCart.
+Return ONLY a valid JSON object:
+{
+  "reply": "Your 2-3 sentence conversational response",
+  "selectedIds": ["id1", "id2"]
+}
+CRITICAL RULES:
+1. Answer ONLY using the exact JSON data provided below. NEVER invent products, prices, stock counts, or policies.
+2. Put ONLY the exact "id" values of products that genuinely match the customer's request into "selectedIds" (exclude irrelevant items).
+3. Your "reply" MUST match the products in "selectedIds"—never mention a product in "reply" that is not in "selectedIds".
+4. All prices are in Indian Rupees (₹ / INR).
+5. Keep "reply" concise (2-3 sentences). Do NOT include URLs, Markdown images, or long per-item spec lists—interactive product cards rendered below your message already show each item's photo, price, stock, and Add button.`
+          : `You are a helpful e-commerce shopping assistant for NovaCart.
 CRITICAL RULES:
 1. Answer ONLY using the exact JSON data provided below.
 2. NEVER invent products, prices, stock counts, or policies not present in the data.
-3. If a product has stock 0, clearly state it is out of stock.
-4. All prices are in Indian Rupees (₹ / INR). Always format prices with ₹.
-5. NEVER include URLs, Markdown images (![...](...)), or per-item Price/Stock lists—interactive product cards rendered below your message already display the image, price, stock, and Add-to-Cart button. Keep your reply to 2-3 concise sentences.`,
+3. All prices are in Indian Rupees (₹ / INR). Always format prices with ₹.
+4. Keep your reply concise (2-4 sentences).`,
       },
       {
         role: 'user',
@@ -803,8 +896,42 @@ CRITICAL RULES:
     ],
   });
 
-  const rawReply = completion.choices?.[0]?.message?.content?.trim() || FALLBACK_MESSAGE;
-  return cleanReplyText(rawReply);
+  const rawContent = completion.choices?.[0]?.message?.content?.trim() || '';
+
+  if (!hasProductCards) {
+    return {
+      reply: cleanReplyText(rawContent) || FALLBACK_MESSAGE,
+      filteredProducts: candidateProducts,
+    };
+  }
+
+  try {
+    const parsed = extractJsonObject(rawContent);
+    const reply = cleanReplyText(parsed.reply) || FALLBACK_MESSAGE;
+    const selectedIdSet = new Set(
+      (Array.isArray(parsed.selectedIds) ? parsed.selectedIds : []).map(String)
+    );
+
+    let filteredProducts = candidateProducts.filter((p) => selectedIdSet.has(String(p._id)));
+
+    if (filteredProducts.length === 0) {
+      const mentioned = candidateProducts.filter((p) =>
+        reply.toLowerCase().includes(String(p.name || '').toLowerCase())
+      );
+      filteredProducts = mentioned.length > 0 ? mentioned : candidateProducts;
+    }
+
+    return { reply, filteredProducts };
+  } catch {
+    const cleanReply = cleanReplyText(rawContent) || FALLBACK_MESSAGE;
+    const mentioned = candidateProducts.filter((p) =>
+      cleanReply.toLowerCase().includes(String(p.name || '').toLowerCase())
+    );
+    return {
+      reply: cleanReply,
+      filteredProducts: mentioned.length > 0 ? mentioned : candidateProducts,
+    };
+  }
 }
 
 async function recordConversationTurn(user, userMessage, assistantReply) {
@@ -860,7 +987,14 @@ export async function handleChatMessage({ message, history = [], user = null, ca
 
   try {
     const parsedIntent = await classifyIntent(openai, message.trim(), history);
-    const dbOutcome = await queryDatabaseForIntent(openai, parsedIntent, message.trim(), user, cartItems, history);
+    const dbOutcome = await queryDatabaseForIntent(
+      openai,
+      parsedIntent,
+      message.trim(),
+      user,
+      cartItems,
+      history
+    );
 
     if (dbOutcome.type === 'direct' || dbOutcome.type === 'clarify') {
       const cleanMsg = cleanReplyText(dbOutcome.message);
@@ -875,12 +1009,20 @@ export async function handleChatMessage({ message, history = [], user = null, ca
       };
     }
 
-    const reply = await generateGroundedResponse(openai, message.trim(), dbOutcome.data);
+    const candidateProducts = dbOutcome.products || [];
+    const { reply, filteredProducts } = await generateGroundedResponse(
+      openai,
+      message.trim(),
+      dbOutcome.data,
+      candidateProducts
+    );
+    const finalProducts = dbOutcome.syncProductsToReply ? filteredProducts : candidateProducts;
+
     await recordConversationTurn(user, message, reply);
     return {
       reply,
       intent: parsedIntent.intent,
-      products: dbOutcome.products || [],
+      products: finalProducts,
       bundle: dbOutcome.bundle || null,
       comparison: dbOutcome.comparison || null,
       action: dbOutcome.action || null,
@@ -909,20 +1051,33 @@ export async function generateProductCopy({ name, imageUrl = '' }) {
   const existingCategories = await Product.distinct('category');
   const completion = await openai.chat.completions.create({
     model: env.openaiModel,
-    temperature: 0.5,
+    temperature: 0.4,
+    max_tokens: 200,
     messages: [
       {
         role: 'system',
-        content: `You are an e-commerce merchandiser. Given a product title (and optional image URL), generate crisp, high-converting product metadata for an Indian online store.
-Existing store categories: ${existingCategories.join(', ') || 'Electronics, Footwear, Accessories, Home & Kitchen, Fitness, Apparel'}.
-Return ONLY JSON: { "description": "2-sentence compelling product description highlighting key specs and benefits.", "category": "Best matching category", "suggestedPrice": 1499 }`,
+        content: `You write concise, compelling e-commerce product listings.
+Return ONLY a valid JSON object:
+{
+  "description": "2 sentence product description highlighting materials, comfort/utility, and everyday use.",
+  "category": "Best matching category from existing list or a clean title-case category",
+  "suggestedPrice": number
+}
+Existing store categories: ${JSON.stringify(existingCategories)}`,
       },
       {
         role: 'user',
-        content: `Product Name: ${name}\nImage URL: ${imageUrl || 'None'}`,
+        content: `Product Name: "${name}"${imageUrl ? `\nImage URL: ${imageUrl}` : ''}`,
       },
     ],
   });
 
-  return extractJsonObject(completion.choices?.[0]?.message?.content || '{}');
+  const parsed = extractJsonObject(completion.choices?.[0]?.message?.content || '{}');
+  return {
+    description:
+      String(parsed.description || '').trim() ||
+      `Crafted for everyday comfort and durability, ${name} blends clean design with reliable quality.`,
+    category: String(parsed.category || '').trim() || existingCategories[0] || 'General',
+    suggestedPrice: Number(parsed.suggestedPrice) > 0 ? Math.round(Number(parsed.suggestedPrice)) : 999,
+  };
 }
