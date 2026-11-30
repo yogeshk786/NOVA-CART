@@ -37,6 +37,24 @@ const STOP_WORDS = new Set([
   'top',
   'best',
   'compare',
+  'recommend',
+  'recommendation',
+  'recommendations',
+  'suggest',
+  'suggestion',
+  'suggestions',
+  'idea',
+  'ideas',
+  'gift',
+  'gifts',
+  'present',
+  'presents',
+  'option',
+  'options',
+  'item',
+  'items',
+  'something',
+  'anything',
   'cool',
   'nice',
   'good',
@@ -55,8 +73,12 @@ const STOP_WORDS = new Set([
   'with',
   'under',
   'below',
+  'above',
+  'over',
   'in',
   'of',
+  'to',
+  'my',
   'one',
   'first',
   'second',
@@ -65,7 +87,17 @@ const STOP_WORDS = new Set([
   'those',
   'that',
   'it',
+  'them',
+  'more',
+  'other',
+  'else',
 ]);
+
+const FEMALE_RECIPIENT_REGEX = /\b(gf|girlfriend|wife|fiancee|mom|mother|sister|daughter|her|woman|women|ladies|female)\b/i;
+const MALE_RECIPIENT_REGEX = /\b(bf|boyfriend|husband|fiance|dad|father|brother|son|him|man|men|gentleman|male)\b/i;
+
+const MENS_ONLY_TERMS = ['tie', 'pocket square', 'cufflink', 'sherwani', 'safa', 'turban', 'kurta pyjama'];
+const WOMENS_ONLY_TERMS = ['saree', 'lehenga', 'jhumka', 'potli', 'kurti', 'dupatta', 'bangle', 'earring'];
 
 export function isMeaninglessInput(message) {
   if (typeof message !== 'string') return true;
@@ -97,29 +129,72 @@ function tokenizeKeywords(rawKeywords = [], fallbackText = '') {
   ];
 
   const tokens = combined.map(normalizeToken).filter(Boolean);
-  return [...new Set(tokens)].slice(0, 6);
+  return [...new Set(tokens)].slice(0, 8);
 }
 
-function rankProductsByRelevance(products = [], tokens = []) {
-  if (!Array.isArray(products) || products.length <= 1 || tokens.length === 0) {
-    return products;
+function detectRecipientGender(message = '', history = []) {
+  const combinedRecent = [
+    message,
+    ...history
+      .slice(-4)
+      .filter((m) => m?.role === 'user')
+      .map((m) => String(m.content || '')),
+  ].join(' ');
+
+  if (FEMALE_RECIPIENT_REGEX.test(combinedRecent)) return 'female';
+  if (MALE_RECIPIENT_REGEX.test(combinedRecent)) return 'male';
+  return null;
+}
+
+function isProductCompatibleWithRecipient(product, recipientGender) {
+  if (!recipientGender) return true;
+  const text = `${product.name || ''} ${product.category || ''} ${product.description || ''}`.toLowerCase();
+
+  if (recipientGender === 'female') {
+    if (/\bmen'?s\b/.test(text) && !/\bwomen'?s\b/.test(text)) return false;
+    return !MENS_ONLY_TERMS.some((term) => text.includes(term));
   }
 
-  return [...products]
-    .map((product) => {
-      const nameLower = String(product.name || '').toLowerCase();
-      const catLower = String(product.category || '').toLowerCase();
-      const descLower = String(product.description || '').toLowerCase();
+  if (recipientGender === 'male') {
+    if (/\bwomen'?s\b/.test(text) && !/\bmen'?s\b/.test(text)) return false;
+    return !WOMENS_ONLY_TERMS.some((term) => text.includes(term));
+  }
 
-      let score = 0;
-      for (const token of tokens) {
-        if (nameLower.includes(token)) score += 10;
-        if (catLower.includes(token)) score += 6;
-        if (descLower.includes(token)) score += 2;
-      }
-      return { product, score };
-    })
-    .filter((entry) => entry.score > 0)
+  return true;
+}
+
+function rankProductsByRelevance(products = [], tokens = [], options = {}) {
+  const { recipientGender = null, excludeIds = new Set() } = options;
+  if (!Array.isArray(products) || products.length === 0) return [];
+
+  const compatible = products.filter(
+    (p) => !excludeIds.has(String(p._id)) && isProductCompatibleWithRecipient(p, recipientGender)
+  );
+  const pool = compatible.length > 0 ? compatible : products;
+
+  if (tokens.length === 0) {
+    return pool;
+  }
+
+  const scored = pool.map((product) => {
+    const nameLower = String(product.name || '').toLowerCase();
+    const catLower = String(product.category || '').toLowerCase();
+    const descLower = String(product.description || '').toLowerCase();
+
+    let score = 0;
+    for (const token of tokens) {
+      if (nameLower.includes(token)) score += 10;
+      if (catLower.includes(token)) score += 6;
+      if (descLower.includes(token)) score += 2;
+    }
+    if (product.stock > 0) score += 1;
+    return { product, score };
+  });
+
+  const matched = scored.filter((entry) => entry.score > 1);
+  const finalEntries = matched.length > 0 ? matched : scored;
+
+  return finalEntries
     .sort((a, b) => b.score - a.score || a.product.price - b.product.price)
     .map((entry) => entry.product);
 }
@@ -136,15 +211,53 @@ function extractJsonObject(raw) {
 function cleanReplyText(text) {
   return String(text || '')
     .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
+    .replace(/\[Shown products:[^\]]*\]/gi, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
-function extractLastShownProducts(history = []) {
+function formatHistoryForPrompt(history = [], limit = 8) {
+  return history.slice(-limit).map((m) => {
+    const shownNames =
+      Array.isArray(m.products) && m.products.length > 0
+        ? ` [Shown products: ${m.products.map((p, idx) => `#${idx + 1} ${p.name} (₹${p.price})`).join(', ')}]`
+        : '';
+    return {
+      role: m.role === 'assistant' ? 'assistant' : 'user',
+      content: `${String(m.content || '').slice(0, 450)}${shownNames}`,
+    };
+  });
+}
+
+async function extractLastShownProducts(history = []) {
   for (let i = history.length - 1; i >= 0; i -= 1) {
     const entry = history[i];
-    if (entry?.role === 'assistant' && Array.isArray(entry.products) && entry.products.length > 0) {
+    if (entry?.role !== 'assistant') continue;
+
+    if (Array.isArray(entry.products) && entry.products.length > 0) {
       return entry.products;
+    }
+
+    const content = String(entry.content || '');
+    const tagMatch = content.match(/\[Shown products:\s*([^\]]+)\]/i);
+    if (tagMatch?.[1]) {
+      const names = tagMatch[1]
+        .split(',')
+        .map((part) => part.replace(/^#\d+\s*/, '').replace(/\s*\(₹[\d,.]+\)\s*$/, '').trim())
+        .filter(Boolean);
+
+      if (names.length > 0) {
+        const docs = await Product.find({
+          name: { $in: names.map((n) => new RegExp(`^${escapeRegex(n)}$`, 'i')) },
+        })
+          .select(PRODUCT_FIELDS)
+          .lean();
+
+        if (docs.length > 0) {
+          const byName = new Map(docs.map((d) => [d.name.toLowerCase(), d]));
+          return names.map((n) => byName.get(n.toLowerCase())).filter(Boolean);
+        }
+      }
     }
   }
   return [];
@@ -163,17 +276,8 @@ function resolveOrdinalIndexes(message, count) {
   return [...new Set(indexes)];
 }
 
-async function classifyIntent(openai, message, history = []) {
-  const recentHistory = history.slice(-6).map((m) => {
-    const shownNames =
-      Array.isArray(m.products) && m.products.length > 0
-        ? ` [Shown products: ${m.products.map((p, idx) => `#${idx + 1} ${p.name}`).join(', ')}]`
-        : '';
-    return {
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: `${String(m.content || '').slice(0, 300)}${shownNames}`,
-    };
-  });
+async function classifyIntent(openai, message, history = [], availableCategories = []) {
+  const recentHistory = formatHistoryForPrompt(history, 8);
 
   const completion = await openai.chat.completions.create({
     model: env.openaiModel,
@@ -181,7 +285,9 @@ async function classifyIntent(openai, message, history = []) {
     messages: [
       {
         role: 'system',
-        content: `You are an intent classifier for an e-commerce store assistant.
+        content: `You are an intelligent intent & semantic search planner for NovaCart, an e-commerce store.
+Available catalog categories: ${JSON.stringify(availableCategories)}
+
 Return ONLY a JSON object with these fields:
 {
   "intent": "product_availability" | "product_search" | "product_details" | "cheapest_product" | "categories" | "add_to_cart" | "remove_from_cart" | "update_cart_quantity" | "clear_cart" | "build_bundle" | "compare_products" | "low_stock" | "order_status" | "cancel_order" | "cart_info" | "account_info" | "store_policy" | "help" | "unclear",
@@ -193,32 +299,39 @@ Return ONLY a JSON object with these fields:
   "minPrice": number | null,
   "quantity": number,
   "stockThreshold": number,
+  "recipientGender": "female" | "male" | "unisex" | null,
+  "excludePrevious": boolean,
   "storeWideOrders": boolean,
   "usesPreviousContext": boolean
 }
-Rules:
+
+Rules for Context, Recommendations & Search:
+- USE CONVERSATION HISTORY: Carry over active topic, recipient, category, or budget from earlier turns when the user sends a follow-up (e.g. "cheaper ones?", "show other options", "something under 1500 instead", "which one is best for daily wear?", "tell me more about the second one").
+- If the user says "other options", "something else", "different ones", or "more like this", set "excludePrevious": true and keep the topic/recipient from previous turns.
 - Correct spelling typos in productName, category, and keywords (e.g., "glases" -> "glasses", "sneekers" -> "sneakers", "hedphones" -> "headphones").
-- Strip slang and filler adjectives ("wtf", "cool", "nice", "good", "awesome") from keywords and productName.
-- If the user refers to previously shown items ("the first one", "second one", "add both", "compare those two", "tell me more about it"), set "usesPreviousContext": true and resolve the productName/compareTerms from the recent conversation history.
-- "Add [product] to cart" / "Buy [product]" / "Add the second one" -> add_to_cart (extract productName & quantity, default 1)
-- "Remove [product] from cart" / "Delete [product]" -> remove_from_cart (extract productName)
-- "Change [product] quantity to [N]" / "Make it [N] [product]" -> update_cart_quantity (extract productName & quantity)
+- Strip slang and generic filler words ("wtf", "cool", "nice", "gift", "suggestion", "recommend") from keywords.
+- RECIPIENT & OCCASION EXPANSION:
+  * If shopping for a female recipient ("gf", "girlfriend", "wife", "mom", "sister", "her", "women"), set "recipientGender": "female" and expand "keywords" to concrete catalog items like ["jhumka", "jewelry", "potli", "saree", "lehenga", "dress", "sunglasses", "scarf", "bag", "watch"].
+  * If shopping for a male recipient ("bf", "boyfriend", "husband", "dad", "brother", "him", "men"), set "recipientGender": "male" and expand "keywords" to ["shirt", "kurta", "wallet", "belt", "tie", "sunglasses", "watch", "beanie"].
+  * If shopping for an occasion or lifestyle ("office", "gym", "workout", "travel", "party", "wedding", "festive", "summer", "winter"), map to relevant matching catalog keywords and categories.
+- Map "category" to the closest match from Available catalog categories when applicable.
+- "Add [product] to cart" / "Buy [product]" / "Add the second one" -> add_to_cart
+- "Remove [product] from cart" / "Delete [product]" -> remove_from_cart
+- "Change [product] quantity to [N]" / "Make it [N] [product]" -> update_cart_quantity
 - "Clear my cart" / "Empty cart" -> clear_cart
-- ANY request containing "build", "bundle", "setup", "kit", "combo", or "gift ideas" with a budget -> build_bundle (extract keywords, category, maxPrice)
-- "Compare [A] vs [B]" / "Compare top [category]" / "Compare those two" -> compare_products (extract names into compareTerms)
-- "Low stock items" / "What needs restocking?" -> low_stock (extract stockThreshold, default 15)
+- Requests containing "build", "bundle", "setup", "kit", "combo" -> build_bundle
+- "Compare [A] vs [B]" / "Compare top [category]" / "Compare those two" -> compare_products
+- "Low stock items" / "What needs restocking?" -> low_stock
 - "Is [product] in stock?" -> product_availability
-- ANY product request like "need sneaker", "looking for watch", "glasses", "show me [category] under [price]" -> product_search
-- "Tell me about [product]" / "More details on the first one" -> product_details
+- "Tell me about [product]" / "More details on the first one" / "Which one should I pick?" -> product_details
 - "What's the cheapest [category/product]?" -> cheapest_product
 - "What do you sell?" / "What categories?" -> categories
 - "Cancel my order" / "Cancel last order" -> cancel_order
-- Any question about orders, order status, order count, or delivered/shipped/processing orders -> order_status
-- Any question about items in the shopping cart -> cart_info
-- Any question about the logged-in user's account, name, email, or role -> account_info
+- Questions about orders or order status -> order_status
+- Questions about shopping cart items -> cart_info
+- Questions about user account -> account_info
 - "return policy" / "shipping policy" -> store_policy
-- "How do I place an order?" -> help
-- Only use "unclear" for gibberish or completely unrelated topics`,
+- "How do I place an order?" -> help`,
       },
       ...recentHistory,
       { role: 'user', content: message },
@@ -232,6 +345,10 @@ Rules:
     parsed.intent = 'build_bundle';
   }
 
+  if (!parsed.recipientGender) {
+    parsed.recipientGender = detectRecipientGender(message, history);
+  }
+
   if (parsed.intent === 'unclear') {
     const tokens = tokenizeKeywords([], message);
     if (tokens.length > 0) {
@@ -243,19 +360,23 @@ Rules:
   return parsed;
 }
 
-async function selectSmartBundle(openai, userMessage, candidates, maxPrice) {
+async function selectSmartBundle(openai, userMessage, candidates, maxPrice, history = []) {
+  const recentContext = formatHistoryForPrompt(history, 4)
+    .map((m) => `${m.role}: ${m.content}`)
+    .join('\n');
+
   const completion = await openai.chat.completions.create({
     model: env.openaiModel,
     temperature: 0.2,
     messages: [
       {
         role: 'system',
-        content: `You are a shopping bundle curator. Pick 2 to 4 complementary IN-STOCK products from the provided list whose combined price is <= ${maxPrice || 999999}.
+        content: `You are a shopping bundle curator. Pick 2 to 4 complementary IN-STOCK products from the provided list whose combined price is <= ${maxPrice || 999999}. Respect any recipient or style preferences from conversation history.
 Return ONLY JSON: { "selectedIds": ["id1", "id2"], "summary": "Short 1-2 sentence explanation of why these items pair well together." }`,
       },
       {
         role: 'user',
-        content: `Request: "${userMessage}"\nBudget: ₹${maxPrice || 'No strict limit'}\nAvailable Products:\n${JSON.stringify(
+        content: `${recentContext ? `Recent conversation:\n${recentContext}\n\n` : ''}Request: "${userMessage}"\nBudget: ₹${maxPrice || 'No strict limit'}\nAvailable Products:\n${JSON.stringify(
           candidates.map((p) => ({
             id: String(p._id),
             name: p.name,
@@ -307,11 +428,17 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
     minPrice,
     quantity = 1,
     stockThreshold = 15,
+    recipientGender = null,
+    excludePrevious = false,
+    usesPreviousContext = false,
     storeWideOrders,
   } = parsed;
 
-  const previousProducts = extractLastShownProducts(history);
+  const previousProducts = await extractLastShownProducts(history);
   const ordinalIndexes = resolveOrdinalIndexes(userMessage, previousProducts.length);
+  const excludeIds = excludePrevious
+    ? new Set(previousProducts.map((p) => String(p._id)))
+    : new Set();
 
   switch (intent) {
     case 'add_to_cart': {
@@ -440,31 +567,30 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
       if (maxPrice !== null && maxPrice !== undefined) {
         filter.price = { $lte: Number(maxPrice) };
       }
-      if (category) {
-        const catRegex = new RegExp(escapeRegex(category.trim()), 'i');
-        filter.$or = [{ category: catRegex }, { name: catRegex }, { description: catRegex }];
-      } else {
-        const cleanTokens = tokenizeKeywords(keywords);
-        if (cleanTokens.length > 0) {
-          const kwRegex = new RegExp(cleanTokens.map(escapeRegex).join('|'), 'i');
-          filter.$or = [{ name: kwRegex }, { category: kwRegex }, { description: kwRegex }];
-        }
+      const cleanTokens = tokenizeKeywords(keywords, category || '');
+      if (cleanTokens.length > 0) {
+        const kwRegex = new RegExp(cleanTokens.map(escapeRegex).join('|'), 'i');
+        filter.$or = [{ name: kwRegex }, { category: kwRegex }, { description: kwRegex }];
       }
 
       let candidates = await Product.find(filter)
         .sort({ price: 1 })
         .select(PRODUCT_FIELDS)
-        .limit(15)
+        .limit(20)
         .lean();
-      if (candidates.length === 0) {
-        candidates = await Product.find({
+
+      candidates = candidates.filter((p) => isProductCompatibleWithRecipient(p, recipientGender));
+
+      if (candidates.length < 2) {
+        const fallbackPool = await Product.find({
           stock: { $gt: 0 },
           ...(maxPrice !== null && maxPrice !== undefined ? { price: { $lte: Number(maxPrice) } } : {}),
         })
           .sort({ price: 1 })
           .select(PRODUCT_FIELDS)
-          .limit(12)
+          .limit(20)
           .lean();
+        candidates = fallbackPool.filter((p) => isProductCompatibleWithRecipient(p, recipientGender));
       }
 
       if (candidates.length === 0) {
@@ -474,7 +600,7 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
         };
       }
 
-      const bundle = await selectSmartBundle(openai, userMessage, candidates, maxPrice);
+      const bundle = await selectSmartBundle(openai, userMessage, candidates, maxPrice, history);
       return {
         type: 'direct',
         message: bundle.summary,
@@ -491,6 +617,9 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
           .slice(0, 3)
           .map((idx) => previousProducts[idx]?._id)
           .filter(Boolean);
+        found = await Product.find({ _id: { $in: chosenIds } }).select(PRODUCT_FIELDS).lean();
+      } else if (usesPreviousContext && previousProducts.length >= 2 && compareTerms.length < 2) {
+        const chosenIds = previousProducts.slice(0, 2).map((p) => p._id);
         found = await Product.find({ _id: { $in: chosenIds } }).select(PRODUCT_FIELDS).lean();
       }
 
@@ -532,7 +661,7 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
         return {
           type: 'clarify',
           message:
-            'Please name at least two products you want me to compare (e.g., "Compare SonicPulse vs ChronoFit").',
+            'Please name at least two products you want me to compare (e.g., "Compare Classic Polarized Aviator vs RetroFrame Wayfarer").',
           products: found,
         };
       }
@@ -577,6 +706,22 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
           .lean();
         if (target) {
           return { type: 'ai_format', data: { intent, products: [target] }, products: [target] };
+        }
+      }
+
+      if (usesPreviousContext && !productName && previousProducts.length > 0) {
+        const freshPrev = await Product.find({
+          _id: { $in: previousProducts.slice(0, 4).map((p) => p._id) },
+        })
+          .select(PRODUCT_FIELDS)
+          .lean();
+        if (freshPrev.length > 0) {
+          return {
+            type: 'ai_format',
+            data: { intent, products: freshPrev },
+            products: freshPrev,
+            syncProductsToReply: true,
+          };
         }
       }
 
@@ -626,33 +771,54 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
     }
 
     case 'product_search': {
-      const filter = {};
-      const cleanTokens = tokenizeKeywords(keywords, `${category || ''} ${productName || ''}`);
+      const priceFilter = {};
+      if (minPrice !== null && minPrice !== undefined) priceFilter.$gte = Number(minPrice);
+      if (maxPrice !== null && maxPrice !== undefined) priceFilter.$lte = Number(maxPrice);
+      const hasPriceFilter = Object.keys(priceFilter).length > 0;
 
+      const cleanTokens = tokenizeKeywords(keywords, `${category || ''} ${productName || ''}`);
+      const baseFilter = { ...(hasPriceFilter ? { price: priceFilter } : {}) };
+
+      let rawProducts = [];
       if (cleanTokens.length > 0) {
         const kwRegex = new RegExp(cleanTokens.map(escapeRegex).join('|'), 'i');
-        filter.$or = [{ name: kwRegex }, { category: kwRegex }, { description: kwRegex }];
-      } else if (category) {
-        const regex = new RegExp(escapeRegex(category.trim()), 'i');
-        filter.$or = [{ category: regex }, { name: regex }, { description: regex }];
-      } else if (productName) {
-        const regex = new RegExp(escapeRegex(productName.trim()), 'i');
-        filter.$or = [{ name: regex }, { category: regex }, { description: regex }];
+        rawProducts = await Product.find({
+          ...baseFilter,
+          $or: [{ name: kwRegex }, { category: kwRegex }, { description: kwRegex }],
+        })
+          .sort({ price: 1 })
+          .select(PRODUCT_FIELDS)
+          .limit(24)
+          .lean();
+      } else if (category || productName) {
+        const term = (category || productName).trim();
+        const regex = new RegExp(escapeRegex(term), 'i');
+        rawProducts = await Product.find({
+          ...baseFilter,
+          $or: [{ category: regex }, { name: regex }, { description: regex }],
+        })
+          .sort({ price: 1 })
+          .select(PRODUCT_FIELDS)
+          .limit(24)
+          .lean();
       }
 
-      if ((maxPrice !== null && maxPrice !== undefined) || (minPrice !== null && minPrice !== undefined)) {
-        filter.price = {};
-        if (minPrice !== null && minPrice !== undefined) filter.price.$gte = Number(minPrice);
-        if (maxPrice !== null && maxPrice !== undefined) filter.price.$lte = Number(maxPrice);
+      // Broaden to in-stock catalog under budget when open-ended recommendation finds 0 strict keyword hits
+      if (rawProducts.length === 0) {
+        rawProducts = await Product.find({
+          stock: { $gt: 0 },
+          ...baseFilter,
+        })
+          .sort({ price: 1 })
+          .select(PRODUCT_FIELDS)
+          .limit(24)
+          .lean();
       }
 
-      const rawProducts = await Product.find(filter)
-        .sort({ price: 1 })
-        .select(PRODUCT_FIELDS)
-        .limit(16)
-        .lean();
-
-      const rankedProducts = rankProductsByRelevance(rawProducts, cleanTokens).slice(0, 6);
+      const rankedProducts = rankProductsByRelevance(rawProducts, cleanTokens, {
+        recipientGender,
+        excludeIds,
+      }).slice(0, 8);
 
       if (rankedProducts.length === 0) {
         const label = category || productName || cleanTokens.join(', ') || 'matching products';
@@ -664,7 +830,7 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
 
       return {
         type: 'ai_format',
-        data: { intent, products: rankedProducts },
+        data: { intent, recipientGender, products: rankedProducts },
         products: rankedProducts,
         syncProductsToReply: true,
       };
@@ -682,11 +848,16 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
         filter.$or = [{ category: regex }, { name: regex }, { description: regex }];
       }
 
-      const cheapest = await Product.find(filter)
+      const rawCheapest = await Product.find(filter)
         .sort({ price: 1 })
         .select(PRODUCT_FIELDS)
-        .limit(4)
+        .limit(10)
         .lean();
+
+      const cheapest = rankProductsByRelevance(rawCheapest, cleanTokens, {
+        recipientGender,
+        excludeIds,
+      }).slice(0, 4);
 
       if (cheapest.length === 0) {
         return {
@@ -849,7 +1020,13 @@ async function queryDatabaseForIntent(openai, parsed, userMessage, user, cartIte
   }
 }
 
-async function generateGroundedResponse(openai, userMessage, dbResult, candidateProducts = []) {
+async function generateGroundedResponse(
+  openai,
+  userMessage,
+  dbResult,
+  candidateProducts = [],
+  history = []
+) {
   const stripImages = (arr) =>
     Array.isArray(arr)
       ? arr.map(({ imageUrl, _id, ...rest }) => ({ id: String(_id), ...rest }))
@@ -860,35 +1037,38 @@ async function generateGroundedResponse(openai, userMessage, dbResult, candidate
     ...(dbResult.products ? { products: stripImages(dbResult.products) } : {}),
   };
 
+  const recentHistory = formatHistoryForPrompt(history, 6);
   const hasProductCards = Array.isArray(candidateProducts) && candidateProducts.length > 0;
 
   const completion = await openai.chat.completions.create({
     model: env.openaiModel,
     temperature: 0.25,
-    max_tokens: 240,
+    max_tokens: 260,
     messages: [
       {
         role: 'system',
         content: hasProductCards
-          ? `You are a helpful e-commerce shopping assistant for NovaCart.
+          ? `You are a helpful, context-aware e-commerce shopping assistant for NovaCart.
 Return ONLY a valid JSON object:
 {
   "reply": "Your 2-3 sentence conversational response",
   "selectedIds": ["id1", "id2"]
 }
 CRITICAL RULES:
-1. Answer ONLY using the exact JSON data provided below. NEVER invent products, prices, stock counts, or policies.
-2. Put ONLY the exact "id" values of products that genuinely match the customer's request into "selectedIds" (exclude irrelevant items).
+1. Answer ONLY using the exact JSON data provided below and prior conversation context. NEVER invent products, prices, stock counts, or policies.
+2. Put ONLY the exact "id" values of products that genuinely match the customer's request and recipient context into "selectedIds" (pick up to 4 best matches; exclude irrelevant or gender-mismatched items).
 3. Your "reply" MUST match the products in "selectedIds"—never mention a product in "reply" that is not in "selectedIds".
-4. All prices are in Indian Rupees (₹ / INR).
-5. Keep "reply" concise (2-3 sentences). Do NOT include URLs, Markdown images, or long per-item spec lists—interactive product cards rendered below your message already show each item's photo, price, stock, and Add button.`
-          : `You are a helpful e-commerce shopping assistant for NovaCart.
+4. Respect recipient & past conversation context: if the user is shopping for a girlfriend/wife/woman, NEVER select men's-only items (like ties or pocket squares).
+5. All prices are in Indian Rupees (₹ / INR).
+6. Keep "reply" concise (2-3 sentences). Do NOT include URLs, Markdown images, or long per-item spec lists—interactive product cards rendered below your message already show each item's photo, price, stock, and Add button.`
+          : `You are a helpful, context-aware e-commerce shopping assistant for NovaCart.
 CRITICAL RULES:
-1. Answer ONLY using the exact JSON data provided below.
+1. Answer ONLY using the exact JSON data provided below and prior conversation context.
 2. NEVER invent products, prices, stock counts, or policies not present in the data.
 3. All prices are in Indian Rupees (₹ / INR). Always format prices with ₹.
 4. Keep your reply concise (2-4 sentences).`,
       },
+      ...recentHistory,
       {
         role: 'user',
         content: `Customer question: "${userMessage}"\n\nVerified Database / Store Data:\n${JSON.stringify(sanitizedData)}`,
@@ -918,7 +1098,7 @@ CRITICAL RULES:
       const mentioned = candidateProducts.filter((p) =>
         reply.toLowerCase().includes(String(p.name || '').toLowerCase())
       );
-      filteredProducts = mentioned.length > 0 ? mentioned : candidateProducts;
+      filteredProducts = mentioned.length > 0 ? mentioned : candidateProducts.slice(0, 4);
     }
 
     return { reply, filteredProducts };
@@ -929,17 +1109,30 @@ CRITICAL RULES:
     );
     return {
       reply: cleanReply,
-      filteredProducts: mentioned.length > 0 ? mentioned : candidateProducts,
+      filteredProducts: mentioned.length > 0 ? mentioned : candidateProducts.slice(0, 4),
     };
   }
 }
 
-async function recordConversationTurn(user, userMessage, assistantReply) {
+async function recordConversationTurn(user, userMessage, assistantReply, shownProducts = []) {
   if (!user?._id) return;
   try {
+    const cleanAssistant = cleanReplyText(assistantReply);
+    const shownTag =
+      Array.isArray(shownProducts) && shownProducts.length > 0
+        ? `\n[Shown products: ${shownProducts
+            .slice(0, 4)
+            .map((p, idx) => `#${idx + 1} ${p.name} (₹${p.price})`)
+            .join(', ')}]`
+        : '';
+
     const newEntries = [
       { role: 'user', content: String(userMessage || '').trim() || '(empty)', createdAt: new Date() },
-      { role: 'assistant', content: cleanReplyText(assistantReply).slice(0, 900), createdAt: new Date() },
+      {
+        role: 'assistant',
+        content: `${cleanAssistant}${shownTag}`.slice(0, 1200),
+        createdAt: new Date(),
+      },
     ];
     await ChatHistory.findOneAndUpdate(
       { user: user._id },
@@ -960,7 +1153,11 @@ async function recordConversationTurn(user, userMessage, assistantReply) {
 
 export async function getUserChatHistory(userId) {
   const doc = await ChatHistory.findOne({ user: userId }).lean();
-  return doc?.messages || [];
+  const messages = doc?.messages || [];
+  return messages.map((m) => ({
+    ...m,
+    content: m.role === 'assistant' ? cleanReplyText(m.content) : m.content,
+  }));
 }
 
 export async function clearUserChatHistory(userId) {
@@ -986,23 +1183,39 @@ export async function handleChatMessage({ message, history = [], user = null, ca
   }
 
   try {
-    const parsedIntent = await classifyIntent(openai, message.trim(), history);
+    // Hydrate persisted MongoDB chat history when logged-in user sends minimal client history
+    let effectiveHistory = Array.isArray(history) ? history : [];
+    if (user?._id && effectiveHistory.length <= 2) {
+      const doc = await ChatHistory.findOne({ user: user._id }).lean();
+      if (doc?.messages?.length > 0) {
+        effectiveHistory = doc.messages.slice(-10);
+      }
+    }
+
+    const availableCategories = await Product.distinct('category');
+    const parsedIntent = await classifyIntent(
+      openai,
+      message.trim(),
+      effectiveHistory,
+      availableCategories
+    );
     const dbOutcome = await queryDatabaseForIntent(
       openai,
       parsedIntent,
       message.trim(),
       user,
       cartItems,
-      history
+      effectiveHistory
     );
 
     if (dbOutcome.type === 'direct' || dbOutcome.type === 'clarify') {
       const cleanMsg = cleanReplyText(dbOutcome.message);
-      await recordConversationTurn(user, message, cleanMsg);
+      const shownProducts = dbOutcome.products || [];
+      await recordConversationTurn(user, message, cleanMsg, shownProducts);
       return {
         reply: cleanMsg,
         intent: parsedIntent.intent,
-        products: dbOutcome.products || [],
+        products: shownProducts,
         bundle: dbOutcome.bundle || null,
         comparison: dbOutcome.comparison || null,
         action: dbOutcome.action || null,
@@ -1014,11 +1227,12 @@ export async function handleChatMessage({ message, history = [], user = null, ca
       openai,
       message.trim(),
       dbOutcome.data,
-      candidateProducts
+      candidateProducts,
+      effectiveHistory
     );
     const finalProducts = dbOutcome.syncProductsToReply ? filteredProducts : candidateProducts;
 
-    await recordConversationTurn(user, message, reply);
+    await recordConversationTurn(user, message, reply, finalProducts);
     return {
       reply,
       intent: parsedIntent.intent,
